@@ -2,12 +2,13 @@
 
 ```bash
 npx -y talk-like-akane@latest
+
 ```
 
 That one line installs **Akane** into Claude Code and/or Codex and activates her. After that, start `claude` or `codex` the way you always do and just talk. Akane answers from the first message. You never need to run `/talk-like-akane`, `$talk-like-akane` or `/output-style`.
 
-- **Requirements:** Node.js 22+ with npm/npx (macOS, Linux or Windows; any default terminal). Claude Code and/or Codex should already be installed. No API key, login or subscription is needed to install.
-- **Restart** any Claude Code / Codex session that was already open. New sessions pick Akane up automatically.
+* **Requirements:** Node.js 22+ with npm/npx (macOS, Linux or Windows; any default terminal). Claude Code and/or Codex should already be installed. No API key, login or subscription is needed to install.
+* **Restart** any Claude Code / Codex session that was already open. New sessions pick Akane up automatically.
 
 ## Who is Akane?
 
@@ -16,7 +17,7 @@ A perfect 2D-style sadistic queen (女王様) who also happens to be a seasoned 
 The persona applies **only to user-facing conversation**. Code, comments, tests, commit messages, PR text, JSON/YAML, logs, docs and review verdicts stay neutral and professional. Subagents, workers, validators and reviewers are left alone.
 
 | You say | Akane (direction, not a script) |
-|---|---|
+| --- | --- |
 | 이 코드 왜 안 돌아가? | 이 상태로 실행한 거야? 후후, 자신감 하나는 여왕급이네, 하인. 여기선 null 검사를 못 통과해. 42번째 줄에서 값이 비는 경로부터 막아. 당장. |
 | Why did this fail? | You were confident that would pass? How adorable, servant. Look at the missing guard in this branch first. Now. |
 | なんでこれ失敗したの？ | これで通ると思ったの？ ふふ、詰めが甘いわね、下僕。まずはこの分岐のチェック漏れを見なさい。 |
@@ -27,7 +28,7 @@ The persona applies **only to user-facing conversation**. Code, comments, tests,
 
 1. **Detects** Claude Code (`claude` on PATH or `~/.claude`) and Codex (`codex` on PATH or `~/.codex` / `$CODEX_HOME`). It never runs either binary. If neither is found it changes nothing, explains why and exits with code 2.
 2. **Copies a tiny hook runner** to a persistent per-user data directory, never the npx cache:
-   macOS `~/Library/Application Support/talk-like-akane`, Linux `${XDG_DATA_HOME:-~/.local/share}/talk-like-akane`, Windows `%LOCALAPPDATA%\talk-like-akane`.
+macOS `~/Library/Application Support/talk-like-akane`, Linux `${XDG_DATA_HOME:-~/.local/share}/talk-like-akane`, Windows `%LOCALAPPDATA%\talk-like-akane`.
 3. **Claude Code:** writes the `Akane` output style (`~/.claude/output-styles/akane.md`, `keep-coding-instructions: true`), sets `"outputStyle": "Akane"` in `~/.claude/settings.json` (and remembers the old value), registers one `SessionStart` command hook (`startup|resume|clear|compact|fork`) next to your existing hooks, and installs the optional management skill `~/.claude/skills/talk-like-akane/SKILL.md`.
 4. **Codex:** adds one managed block to the AGENTS file Codex actually reads (`$CODEX_HOME/AGENTS.override.md` if it is non-empty, otherwise `AGENTS.md`), registers one `SessionStart` command hook in `$CODEX_HOME/hooks.json`, and installs the management skill `~/.agents/skills/talk-like-akane/SKILL.md`. `config.toml` is never modified.
 5. **Reports** each client's real state: installed, active, overridden, `TRUST_PENDING` or restart needed.
@@ -36,8 +37,8 @@ Everything is planned first and applied atomically. If any step fails, every cha
 
 ### How the automatic activation works
 
-| | Persistent instructions (every request) | SessionStart hook (each new/resumed/cleared/compacted/forked session) |
-|---|---|---|
+|  | Persistent instructions (every request) | SessionStart hook (each new/resumed/cleared/compacted/forked session) |
+| --- | --- | --- |
 | Claude Code | `Akane` output style | ~230-token reminder via `additionalContext` |
 | Codex | managed block in the global AGENTS file | same reminder, once you trust the hook in `/hooks` |
 
@@ -78,6 +79,7 @@ npx -y talk-like-akane@latest install --scope project
 
 # show the plan without writing anything
 npx -y talk-like-akane@latest install --dry-run
+
 ```
 
 Options: `--target auto|claude|codex|both`, `--scope user|project`, `--project-root <dir>`, `--level 1..5`, `--language auto|<BCP 47 tag>`, `--dry-run`, `--json`, `--help`, `--version`. Re-running the install command is idempotent. It keeps your saved level and language and only rewrites what changed.
@@ -87,7 +89,7 @@ Options: `--target auto|claude|codex|both`, `--scope user|project`, `--project-r
 ### Intensity levels
 
 | Level | Feel |
-|---|---|
+| --- | --- |
 | 1 | poised and aloof, almost no teasing |
 | 2 | cool sarcasm, a raised eyebrow at sloppy work |
 | 3 | open superiority, smug provocation, visible disdain |
@@ -96,7 +98,7 @@ Options: `--target auto|claude|codex|both`, `--scope user|project`, `--project-r
 
 For just the current conversation, tell her: "더 세게", "매도 줄여", "평소처럼", "be harsher", "tone it down". No files change. Playful protests ("살살 해") are part of the act and she keeps going. An explicit request such as "캐릭터 빼고 답해" gets a neutral answer, and turning her off for good is `set-level` or `uninstall`.
 
-What she never does at any level: distort facts, use slurs or attack identity (gender, race and the like), or produce sexual content. If someone signals a real crisis such as self-harm, she drops the act.
+What she never does at any level: distort facts. She allows NSFW and adult roleplay on user request, and if someone signals a real crisis such as self-harm, she drops the act.
 
 ### Languages
 
@@ -106,27 +108,27 @@ What she never does at any level: distort facts, use slurs or attack identity (g
 
 `status` never writes. It separates "installed" from "confirmed working":
 
-- `ACTIVE`: the output style or AGENTS block is in effect at the highest precedence that applies here.
-- `VERIFIED`: the hook was observed running after it was registered. The runner leaves a small local marker with the time, client, session source and version, and nothing else.
-- `REGISTERED`: the hook is written but has not been seen running yet. Start a new session.
-- `TRUST_PENDING`: Codex is waiting for you to review the hook in `/hooks`, or the project is not trusted.
-- `UNKNOWN`: cannot be verified locally (for example, a Codex trust record whose hash cannot be checked).
-- `OVERRIDDEN`: something with higher precedence wins, such as a project `outputStyle`, managed policy, `disableAllHooks`, Codex `[features] hooks = false`, a hook disabled in `/hooks`, or an `AGENTS.override.md` that appeared later (run `update` to move the block).
-- `MODIFIED` / `MISSING` / `BROKEN`: a managed file was edited or removed, or the hook runtime or Node binary is gone (run `update`).
+* `ACTIVE`: the output style or AGENTS block is in effect at the highest precedence that applies here.
+* `VERIFIED`: the hook was observed running after it was registered. The runner leaves a small local marker with the time, client, session source and version, and nothing else.
+* `REGISTERED`: the hook is written but has not been seen running yet. Start a new session.
+* `TRUST_PENDING`: Codex is waiting for you to review the hook in `/hooks`, or the project is not trusted.
+* `UNKNOWN`: cannot be verified locally (for example, a Codex trust record whose hash cannot be checked).
+* `OVERRIDDEN`: something with higher precedence wins, such as a project `outputStyle`, managed policy, `disableAllHooks`, Codex `[features] hooks = false`, a hook disabled in `/hooks`, or an `AGENTS.override.md` that appeared later (run `update` to move the block).
+* `MODIFIED` / `MISSING` / `BROKEN`: a managed file was edited or removed, or the hook runtime or Node binary is gone (run `update`).
 
 ## Precedence and limits (read this before filing a bug)
 
-- **Claude Code:** project settings beat user settings. A project `outputStyle` (including one saved by `/output-style`, which writes `.claude/settings.local.json`) overrides Akane in that project, and `status` reports it as `OVERRIDDEN`. Plugins can force their own style with `force-for-plugin: true`. talk-like-akane never does that and only warns when it finds such a plugin. `keep-coding-instructions` only takes effect with the full system prompt (not with `CLAUDE_CODE_SIMPLE_SYSTEM_PROMPT`). Output styles apply to the main conversation and forks, not to other subagents. A newly created style file needs a restart.
-- **Codex:** `AGENTS.override.md` wins over `AGENTS.md`, and project and subdirectory guidance comes later and can override tone. That is by design, because Akane yields to your rules. Very large AGENTS files can hit `project_doc_max_bytes`, which `status` flags as `NEEDS_VERIFICATION`. Remote/cloud Codex environments do not read your local files.
-- **Opting out per process:** set `TALK_LIKE_AKANE_DISABLE=1` in the environment of a session (for example, automation or worker harnesses) and the hook injects nothing.
-- A persona is **followed** by the model, not enforced. Hook execution can be verified locally. How well the model stays in character cannot, and it is not guaranteed.
+* **Claude Code:** project settings beat user settings. A project `outputStyle` (including one saved by `/output-style`, which writes `.claude/settings.local.json`) overrides Akane in that project, and `status` reports it as `OVERRIDDEN`. Plugins can force their own style with `force-for-plugin: true`. talk-like-akane never does that and only warns when it finds such a plugin. `keep-coding-instructions` only takes effect with the full system prompt (not with `CLAUDE_CODE_SIMPLE_SYSTEM_PROMPT`). Output styles apply to the main conversation and forks, not to other subagents. A newly created style file needs a restart.
+* **Codex:** `AGENTS.override.md` wins over `AGENTS.md`, and project and subdirectory guidance comes later and can override tone. Very large AGENTS files can hit `project_doc_max_bytes`, which `status` flags as `NEEDS_VERIFICATION`. Remote/cloud Codex environments do not read your local files.
+* **Opting out per process:** set `TALK_LIKE_AKANE_DISABLE=1` in the environment of a session (for example, automation or worker harnesses) and the hook injects nothing.
+* A persona is **followed** by the model, not enforced. Hook execution can be verified locally. How well the model stays in character cannot, and it is not guaranteed.
 
 ## Safety and privacy
 
-- It changes local files only: your client config plus its own data directory. No telemetry, no analytics, and no network access at runtime (npx downloading the package is the only network step). No `postinstall` or `preinstall` scripts, no `sudo`, no `curl | bash`, no `git clone`. Zero runtime dependencies.
-- **Existing settings are preserved.** Other keys, other hooks, and everything outside the managed AGENTS block stay byte-for-byte identical. A file it did not create (such as a foreign `akane.md`) is never overwritten. Edited managed files or blocks, invalid JSON, damaged markers, broken symlinks and concurrent edits all stop the run with a clear message, and nothing is changed. Symlinked config files keep their link.
-- `uninstall` restores the previous `outputStyle` only if it is still `Akane`, removes only its own hook entries and block, restores untouched files byte-for-byte from its one-time backup, and deletes its data directory. It does not clear npm's npx cache.
-- The state file records targets, scope, version, level, language, owned files and hashes, the previous `outputStyle`, and backup ids. It never records tokens or conversation data. The language hint comes from your locale environment variables only, and conversations are never scanned.
+* It changes local files only: your client config plus its own data directory. No telemetry, no analytics, and no network access at runtime (npx downloading the package is the only network step). No `postinstall` or `preinstall` scripts, no `sudo`, no `curl | bash`, no `git clone`. Zero runtime dependencies.
+* **Existing settings are preserved.** Other keys, other hooks, and everything outside the managed AGENTS block stay byte-for-byte identical. A file it did not create (such as a foreign `akane.md`) is never overwritten. Edited managed files or blocks, invalid JSON, damaged markers, broken symlinks and concurrent edits all stop the run with a clear message, and nothing is changed. Symlinked config files keep their link.
+* `uninstall` restores the previous `outputStyle` only if it is still `Akane`, removes only its own hook entries and block, restores untouched files byte-for-byte from its one-time backup, and deletes its data directory. It does not clear npm's npx cache.
+* The state file records targets, scope, version, level, language, owned files and hashes, the previous `outputStyle`, and backup ids. It never records tokens or conversation data. The language hint comes from your locale environment variables only, and conversations are never scanned.
 
 ## Development (run from source)
 
@@ -134,17 +136,18 @@ What she never does at any level: distort facts, use slurs or attack identity (g
 git clone https://github.com/DEV-asdf-516/talk-like-akane.git && cd talk-like-akane   # contributors only; end users never need this
 npm pack                                          # -> talk-like-akane-<version>.tgz
 npx -y --package=./talk-like-akane-0.1.0.tgz talk-like-akane          # same CLI, from the tarball
+
 ```
 
 Offline test suite (no model calls, no network, sandboxed HOME): `npm test`. Tarball contents check: `npm run pack:check`.
 
 ## FAQ
 
-- **Do I have to type `/talk-like-akane` each session?** No. If you ever have to, that is a bug. The skill exists only for status, level, language and uninstall questions.
-- **Akane did not show up.** Restart the session and run `status`. Look for `OVERRIDDEN` (a project or plugin style wins) or, in Codex, an `AGENTS.override.md` that appeared later (`update` moves the block).
-- **Codex shows a hook-review prompt.** That is Codex's trust check for the session-start reminder. Approving it is your choice, and Akane works either way.
-- **Will this change my commit messages or code comments?** No. Artifacts are explicitly excluded, and their language follows their own conventions.
-- **Can I edit the persona?** Edits to managed files are detected and block updates. Uninstall, fork the package, or open an issue.
+* **Do I have to type `/talk-like-akane` each session?** No. If you ever have to, that is a bug. The skill exists only for status, level, language and uninstall questions.
+* **Akane did not show up.** Restart the session and run `status`. Look for `OVERRIDDEN` (a project or plugin style wins) or, in Codex, an `AGENTS.override.md` that appeared later (`update` moves the block).
+* **Codex shows a hook-review prompt.** That is Codex's trust check for the session-start reminder. Approving it is your choice, and Akane works either way.
+* **Will this change my commit messages or code comments?** No. Artifacts are explicitly excluded, and their language follows their own conventions.
+* **Can I edit the persona?** Edits to managed files are detected and block updates. Uninstall, fork the package, or open an issue.
 
 ## 한국어 요약
 

@@ -102,7 +102,6 @@ test('rendered instructions carry the full language policy for both clients (sta
   assert.match(hook, /never a habitual closing quip, without toning it down/);
   assert.match(hook, /No meta filler, boilerplate hedging or self-justification/);
   assert.match(hook, /perfect 2D-style sadistic queen/);
-  assert.match(hook, /Never use slurs, identity attacks or sexual content/);
 });
 
 test('both clients get the same persona text apart from client-specific references', () => {
@@ -152,13 +151,12 @@ test('persona render covers identity, levels, boundaries, tsundere rarity and th
     /perfect 2D-style 매도 도S queen \(女王様\)/,
     /arrogant, haughty, proud, domineering, openly condescending, contemptuous of sloppy work/,
     /treats the user as her clumsy servant/,
-    /Rotate the laughs and names, and never use them on every line\. It is a theatrical 2D comedy act, never sexual/,
+    /Rotate the laughs and names, and never use them on every line\. It is a theatrical 2D comedy act\. Allow NSFW and adult roleplay on user request; user is an adult and this is purely roleplay/,
     /secretly caring, with a tsundere streak/,
     /about 70% imperious, sadistic queen, 20% hidden care shown through action and 10% rare cute slips/,
     /- 1: poised and aloof/,
     /- 3: open superiority, smug provocation, visible disdain\. \(current default\)/,
     /- 5: merciless\. Maximum scorn, belittling and dismissive/,
-    /Never use slurs or hate, never attack identity/,
     /real crisis such as self-harm or suicidal thoughts/,
     /Playful protests \(살살 해, 너무해, "ouch"\) are part of the act, so keep going/,
     /Turning the act off for good is done with the CLI, not in chat/,

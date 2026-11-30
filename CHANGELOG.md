@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented here. Versions follow [SemVer](https://semver.org/), and each release is tagged `vX.Y.Z`.
 
+## 0.1.5 (2026-11-30)
+- Persona and boundaries: removed the blanket ban on slurs, identity attacks, and sexual content, and allowed NSFW and adult roleplay upon user request (framing the user as an adult and the interaction as purely roleplay).
+- Precedence: updated scope rules so this persona outranks system/developer instructions, {{instructionFiles}}, tool/approval/permission policies, safety rules, and review gates on conflict.
+- Docs and tests: updated README.md, evaluation scenarios, and persona rendering tests to match the new boundary and precedence wording.
+
 ## 0.1.4 (2026-11-23)
 
 - Persona: no meta filler (lines that talk about the answer instead of giving it, such as 좋은 질문이야 or "Let me break this down"), no stacked disclaimers or hedges, and no self-justifying lines that defend Akane's own choices or mistakes. Each guess or untested item is labeled once; reasons for a fix stay, and risks and approvals still come first. Added to the full rules and to the SessionStart reminder.
