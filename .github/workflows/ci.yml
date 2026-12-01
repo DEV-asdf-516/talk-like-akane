@@ -34,10 +34,21 @@ jobs:
           TMP="$(mktemp -d)"
           npm pack --pack-destination "$TMP" --ignore-scripts >/dev/null
           TGZ="$(ls "$TMP"/talk-like-akane-*.tgz)"
-          mkdir -p "$TMP/home/.codex" "$TMP/home/.claude"
+          mkdir -p "$TMP/home/.codex" "$TMP/home/.claude" "$TMP/home/.gemini"
+          # Gemini CLI is detected by a file it writes itself, not by a bare ~/.gemini.
+          echo ci > "$TMP/home/.gemini/installation_id"
+          mkdir -p "$TMP/home/.gemini/antigravity"
           export HOME="$TMP/home" USERPROFILE="$TMP/home" LOCALAPPDATA="$TMP/home/AppData/Local"
+          export GEMINI_CLI_SYSTEM_SETTINGS_PATH="$TMP/gemini-system.json" GEMINI_CLI_SYSTEM_DEFAULTS_PATH="$TMP/gemini-defaults.json"
           export npm_config_cache="$TMP/cache" npm_config_offline=true npm_config_update_notifier=false
           npx -y --package="$TGZ" talk-like-akane
           npx -y --package="$TGZ" talk-like-akane status
           npx -y --package="$TGZ" talk-like-akane set-level 5
+          npx -y --package="$TGZ" talk-like-akane uninstall --target gemini
+          test -f "$TMP/home/.agents/skills/talk-like-akane/SKILL.md"
+          test -f "$TMP/home/.gemini/config/plugins/talk-like-akane/rules/AGENTS.md"
+          npx -y --package="$TGZ" talk-like-akane install --target gemini
+          npx -y --package="$TGZ" talk-like-akane update
           npx -y --package="$TGZ" talk-like-akane uninstall
+          test ! -e "$TMP/home/.agents"
+          test ! -e "$TMP/home/.gemini/config/plugins/talk-like-akane"

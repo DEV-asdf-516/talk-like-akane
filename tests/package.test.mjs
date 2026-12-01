@@ -120,3 +120,89 @@ test('tarball E2E through npx: install, set-level, status, then the hook keeps w
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('tarball E2E through offline npx with Gemini CLI and Antigravity: Gemini-only and four-client installs, status, update, partial and full uninstall', { timeout: 240_000 }, () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tla-pack-gemini-'));
+  try {
+    const packDir = path.join(tmp, 'pack');
+    fs.mkdirSync(packDir);
+    const pack = spawnSync(npm, ['pack', '--pack-destination', packDir, '--json', '--ignore-scripts'], { cwd: ROOT, encoding: 'utf8', shell: IS_WIN });
+    assert.equal(pack.status, 0, pack.stderr);
+    const tgz = path.join(packDir, JSON.parse(pack.stdout.slice(pack.stdout.indexOf('[')))[0].filename);
+
+    const makeHome = (name, { claude = false, codex = false, antigravity = false } = {}) => {
+      const home = path.join(tmp, name, 'home');
+      const bin = path.join(tmp, name, 'bin');
+      const work = path.join(tmp, name, 'work');
+      for (const d of [home, bin, work]) fs.mkdirSync(d, { recursive: true });
+      // Gemini CLI is recognised by a file it writes itself in ~/.gemini.
+      fs.mkdirSync(path.join(home, '.gemini'));
+      fs.writeFileSync(path.join(home, '.gemini', 'installation_id'), 'e2e\n');
+      if (claude) {
+        fs.writeFileSync(path.join(bin, 'claude'), '#!/bin/sh\n', { mode: 0o755 });
+        fs.writeFileSync(path.join(bin, 'claude.cmd'), '@exit /b 0\r\n');
+      }
+      if (codex) fs.mkdirSync(path.join(home, '.codex'));
+      if (antigravity) fs.mkdirSync(path.join(home, '.gemini', 'antigravity'));
+      const env = {
+        ...Object.fromEntries(Object.entries(process.env).filter(([k]) => /^(PATH|Path|SystemRoot|ComSpec|PATHEXT|TEMP|TMP|TMPDIR|APPDATA|ProgramData)$/i.test(k))),
+        HOME: home,
+        USERPROFILE: home,
+        LOCALAPPDATA: path.join(home, 'AppData', 'Local'),
+        GEMINI_CLI_SYSTEM_SETTINGS_PATH: path.join(tmp, name, 'gemini-system.json'),
+        GEMINI_CLI_SYSTEM_DEFAULTS_PATH: path.join(tmp, name, 'gemini-defaults.json'),
+        npm_config_cache: path.join(tmp, name, 'npm-cache'),
+        npm_config_offline: 'true',
+        npm_config_update_notifier: 'false',
+        npm_config_fund: 'false',
+        npm_config_audit: 'false',
+      };
+      const pathKey = Object.keys(env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH';
+      env[pathKey] = `${bin}${path.delimiter}${path.dirname(process.execPath)}${path.delimiter}${env[pathKey] ?? ''}`;
+      const run = (...args) => spawnSync(npx, ['-y', `--package=${tgz}`, 'talk-like-akane', ...args], { cwd: work, env, encoding: 'utf8', shell: IS_WIN, timeout: 120_000 });
+      return { home, env, run, before: snapshot(home) };
+    };
+    const leftovers = (h) =>
+      Object.keys(snapshot(h.home)).filter((k) => !(k in h.before) && !/^(\.npm|Library$|Library[\\/]Application Support$|\.local$|\.local[\\/]share$|AppData$|AppData[\\/]Local$)/.test(k));
+    const geminiHook = (h) => ourHookCommand(JSON.parse(fs.readFileSync(path.join(h.home, '.gemini', 'settings.json'), 'utf8')).hooks.SessionStart, 'gemini');
+
+    // 1. Gemini CLI only. The host PATH (needed for npx) may hold real claude/codex binaries, so the target is
+    //    explicit here; auto-detection itself is covered by the sandboxed tests in gemini.test.mjs.
+    const g = makeHome('gemini-only');
+    const inst = g.run('install', '--target', 'gemini');
+    assert.equal(inst.status, 0, `${inst.stdout}\n${inst.stderr}`);
+    let report = JSON.parse(g.run('status', '--json').stdout);
+    assert.deepEqual(Object.keys(report.installs[0].targets), ['gemini']);
+    assert.equal(report.installs[0].targets.gemini.memory.state, 'ACTIVE');
+    assert.equal(g.run('set-level', '4').status, 0);
+    assert.equal(g.run('update').status, 0);
+    fs.rmSync(g.env.npm_config_cache, { recursive: true, force: true });
+    const hook = runHookCommand(geminiHook(g), { hook_event_name: 'SessionStart', source: 'startup', session_id: 'e2e', cwd: g.home });
+    assert.equal(hook.code, 0, hook.err);
+    assert.match(JSON.parse(hook.out).hookSpecificOutput.additionalContext, /teasing level 4\/5.*GEMINI\.md/);
+    const un = spawnSync(process.execPath, [path.join(ROOT, 'bin', 'talk-like-akane.mjs'), 'uninstall'], { cwd: g.home, env: g.env, encoding: 'utf8' });
+    assert.equal(un.status, 0, un.stderr);
+    assert.deepEqual(leftovers(g), []);
+
+    // 2. All four clients, then a partial uninstall of Gemini CLI.
+    const a = makeHome('all-four', { claude: true, codex: true, antigravity: true });
+    assert.equal(a.run().status, 0);
+    report = JSON.parse(a.run('status', '--json').stdout);
+    assert.deepEqual(Object.keys(report.installs[0].targets), ['claude', 'codex', 'gemini', 'antigravity']);
+    const agHook = JSON.parse(fs.readFileSync(path.join(a.home, '.gemini', 'config', 'plugins', 'talk-like-akane', 'hooks.json'), 'utf8'))['talk-like-akane'].SessionStart[0].command;
+    fs.rmSync(a.env.npm_config_cache, { recursive: true, force: true });
+    const ag = runHookCommand(agHook, { hookEventName: 'SessionStart', cwd: a.home, conversationId: 'e2e' });
+    assert.equal(ag.code, 0, ag.err);
+    assert.match(JSON.parse(ag.out).injectSteps[0].systemMessage.systemMessage, /Antigravity plugin rule/);
+    assert.equal(a.run('uninstall', '--target', 'gemini').status, 0);
+    assert.ok(fs.existsSync(path.join(a.home, '.agents', 'skills', 'talk-like-akane', 'SKILL.md')), 'shared skill kept for Codex');
+    assert.ok(!fs.existsSync(path.join(a.home, '.gemini', 'GEMINI.md')));
+    report = JSON.parse(a.run('status', '--json').stdout);
+    assert.deepEqual(Object.keys(report.installs[0].targets), ['claude', 'codex', 'antigravity']);
+    assert.equal(a.run('update').status, 0);
+    assert.equal(a.run('uninstall').status, 0);
+    assert.deepEqual(leftovers(a), []);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

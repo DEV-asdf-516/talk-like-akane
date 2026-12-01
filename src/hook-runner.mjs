@@ -5,7 +5,9 @@
 // Self-contained: Node.js built-ins only, with no network, no model calls and no child processes.
 // It reads the hook JSON from stdin, picks the pre-rendered persona reminder for this client and
 // profile, and prints a SessionStart `additionalContext` payload. On any failure it exits 0 with
-// no output (fail-open), so the persistent instructions (output style / AGENTS.md) still apply.
+// no output (fail-open), so the persistent instructions (output style / AGENTS.md / GEMINI.md) still apply.
+// Claude Code, Codex and Gemini CLI read { hookSpecificOutput: { hookEventName, additionalContext } };
+// Antigravity reads { injectSteps: [{ systemMessage: { systemMessage } }] }.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -20,7 +22,7 @@ export function parseArgs(argv) {
     if (argv[i] === '--client') out.client = argv[++i] ?? null;
     else if (argv[i] === '--profile') out.profile = argv[++i] ?? null;
   }
-  if (!/^(claude|codex)$/.test(out.client ?? '')) out.client = null;
+  if (!/^(claude|codex|gemini|antigravity)$/.test(out.client ?? '')) out.client = null;
   if (!/^[A-Za-z0-9-]{1,40}$/.test(out.profile ?? '')) out.profile = null;
   return out;
 }
@@ -61,7 +63,9 @@ export function shouldInject(input, env) {
   const flag = String(env.TALK_LIKE_AKANE_DISABLE ?? '').toLowerCase();
   if (flag === '1' || flag === 'true' || flag === 'yes') return { inject: false, reason: 'disabled-by-env' };
   if (input && typeof input === 'object') {
-    if (input.hook_event_name && input.hook_event_name !== 'SessionStart') return { inject: false, reason: 'not-session-start' };
+    // snake_case: Claude Code, Codex, Gemini CLI. camelCase: Antigravity.
+    const event = input.hook_event_name ?? input.hookEventName;
+    if (event && event !== 'SessionStart') return { inject: false, reason: 'not-session-start' };
     if (input.agent_id) return { inject: false, reason: 'subagent' };
     if (input.parent_session_id || input.parent_thread_id) return { inject: false, reason: 'subagent' };
     if (typeof input.agent_type === 'string' && DELEGATED_AGENT_RE.test(input.agent_type)) return { inject: false, reason: 'delegated-agent' };
@@ -125,7 +129,9 @@ export function buildContext(profile, env, platform = process.platform) {
   return text;
 }
 
-export function buildOutput(context) {
+export function buildOutput(context, client) {
+  // Antigravity injects steps instead of reading additionalContext; a systemMessage step persists across turns.
+  if (client === 'antigravity') return JSON.stringify({ injectSteps: [{ systemMessage: { systemMessage: context } }] });
   return JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: context } });
 }
 
@@ -200,7 +206,7 @@ export function runOnce({ argv, stdinText, env, runtimeDir = HERE, platform = pr
   }
   const context = buildContext(profile, env, platform);
   if (!context) return { stdout: '', marker: { args, data: { ...base, injected: false, reason: 'empty-context' } } };
-  return { stdout: buildOutput(context) + '\n', marker: { args, data: { ...base, injected: true, reason: decision.reason, version: profile.version } } };
+  return { stdout: buildOutput(context, args.client) + '\n', marker: { args, data: { ...base, injected: true, reason: decision.reason, version: profile.version } } };
 }
 
 async function main() {

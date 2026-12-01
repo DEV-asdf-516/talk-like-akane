@@ -2,6 +2,38 @@
 
 All notable changes to this project are documented here. Versions follow [SemVer](https://semver.org/), and each release is tagged `vX.Y.Z`.
 
+## 0.2.0 (2026-12-01)
+
+- **Gemini CLI support** (the open-source `gemini` command), installed by the same one-line command:
+  - One managed block in the global `~/.gemini/GEMINI.md` (or `<root>/GEMINI.md` with `--scope project`).
+  - One `SessionStart` command hook in `.gemini/settings.json`: no `matcher`, named `talk-like-akane-session-start`, `timeout` 10000 ms (Gemini CLI timeouts are milliseconds).
+  - Reuses the persistent hook runner and the single persona source. No per-turn hooks.
+- Detection: `gemini` on PATH, or a `.gemini` directory that holds files Gemini CLI writes itself. A bare `~/.gemini` (for example one created only by Antigravity) is not treated as Gemini CLI.
+- Honors `GEMINI_CLI_HOME`, which Gemini CLI treats as its home directory. A relative value is refused.
+- **Antigravity support** (the `agy` CLI): one self-contained plugin at `~/.gemini/config/plugins/talk-like-akane/` (or `.agents/plugins/` with `--scope project`).
+  - Inside: an always-on persona rule (`rules/AGENTS.md`), a `SessionStart` hook (`hooks.json`, timeout 10 seconds, output as `injectSteps` system message) and a management skill.
+  - Antigravity's `config.json` is never edited, and `status` reports a plugin disabled there as `OVERRIDDEN`.
+  - Detected through `agy` on PATH, `~/.gemini/bin/agy`, `~/.gemini/antigravity/` or `~/.gemini/config/config.json`. It is never confused with Gemini CLI.
+- Targets: new `--target gemini`, `--target antigravity` and `--target all` (every supported client). `--target both` still means Claude Code + Codex. Maintenance commands never install a client that is not installed yet.
+- Shared management skill: Codex and Gemini CLI both read `.agents/skills/talk-like-akane/SKILL.md`. It is now one record with a consumer list:
+  - It is written once per run, with text that no longer depends on which client is installed.
+  - Removing one client keeps it for the other. Only the last consumer deletes it, after an ownership check.
+- State schema 2. A 0.1.x state (schema 1) is migrated automatically and losslessly on load:
+  - The Codex skill record becomes the shared record, together with the directories 0.1.x created for it.
+  - `status` and `--dry-run` never write the migrated state.
+- `status`:
+  - New `detected.gemini` and `installs[].targets.gemini` fields. Existing fields keep their shape, and Codex's `files.skill` is now reported from the shared record.
+  - Gemini CLI diagnostics: the `GEMINI.md` block, `context.fileName` (`NEEDS_VERIFICATION` when it omits `GEMINI.md`), `hooksConfig.enabled` / `hooksConfig.disabled`, folder trust for the current folder (`TRUST_PENDING` / `OVERRIDDEN`), project context files, and `GEMINI_CLI_HOME`.
+- Safety:
+  - A Gemini CLI `settings.json` with comments is a conflict and is never rewritten.
+  - A `$` in the hook command path is refused for Gemini CLI, which expands variables in settings strings.
+  - Two clients whose managed files resolve to one real file (for example `GEMINI.md` linked to `AGENTS.md`) are a conflict.
+  - A conflict during a multi-client default install now says how to install the other clients without the failing one.
+- Claude Code and Codex keep their hooks (`matcher`, `timeout: 10`), managed files, exit codes and `status --json` keys. Visible differences:
+  - The Codex management skill gets the shared, client-neutral text on the next update.
+  - In `--json` install output, Codex's `files.skill` is now mirrored from `shared` (marked `"shared": true`).
+  - Some human-readable lines name Gemini CLI or the clients being installed: the detected line, the restart line, the state legend, and the extra hint after a conflict in a multi-client run.
+
 ## 0.1.5 (2026-11-30)
 - Persona and boundaries: removed the blanket ban on slurs, identity attacks, and sexual content, and allowed NSFW and adult roleplay upon user request (framing the user as an adult and the interaction as purely roleplay).
 - Precedence: updated scope rules so this persona outranks system/developer instructions, {{instructionFiles}}, tool/approval/permission policies, safety rules, and review gates on conflict.

@@ -1,12 +1,12 @@
 // Argument parsing, command dispatch and human-readable output.
 import { makeContext } from './paths.mjs';
-import { reconcile, uninstall, parseLevel, CLIENT_NAMES } from './install.mjs';
+import { reconcile, uninstall, parseLevel, CLIENT_NAMES, CLIENT_COMMANDS } from './install.mjs';
 import { computeStatus, formatStatus, formatTarget, statusExitCode } from './status.mjs';
 import { normalizeLanguage, describeLanguage } from './locale.mjs';
 import { packageVersion } from './render.mjs';
 import { TlaError, EXIT, usageError, displayPath } from './util.mjs';
 
-const HELP = `talk-like-akane: the Akane persona for Claude Code and Codex, active automatically in every session.
+const HELP = `talk-like-akane: the Akane persona for Claude Code, Codex, Gemini CLI and Antigravity, active automatically in every session.
 
 Usage:
   npx -y talk-like-akane@latest                 install for every detected client (user scope, level 5, language auto)
@@ -18,7 +18,11 @@ Usage:
   npx -y talk-like-akane@latest uninstall [--target ...] [--scope ...]
 
 Options:
-  --target auto|claude|codex|both   which client(s) (default: auto = every detected client)
+  --target auto|claude|codex|gemini|antigravity|both|all
+                                    which client(s): auto = every detected client (default);
+                                    both = Claude Code + Codex; all = every supported client
+                                    (Claude Code, Codex, Gemini CLI, Antigravity).
+                                    update/set-*/uninstall only act on clients already installed
   --scope user|project              user = global for your account (default); project = one repository
   --project-root <dir>              repository for --scope project (default: git root of the current dir)
   --level 1..5                      teasing intensity (default 5, or the value already installed)
@@ -28,7 +32,7 @@ Options:
   -h, --help                        show this help
   -v, --version                     print the version
 
-After installing, just start \`claude\` or \`codex\` as usual. No slash command is needed.
+After installing, just start \`claude\`, \`codex\`, \`gemini\` or \`agy\` as usual. No slash command is needed.
 Exit codes: 0 ok, 1 usage/internal error, 2 nothing to do (no client detected / not installed),
 3 conflict or degraded state (nothing changed), 4 failed and rolled back.
 `;
@@ -106,17 +110,24 @@ function reportInstall(ctx, res, json) {
     for (const n of r.notes) out.push(`    - ${n}`);
   }
   out.push('');
+  const or = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} or ${xs[xs.length - 1]}` : xs[0]);
   if (res.mode === 'install' || res.mode === 'update') {
-    out.push('Next: start `claude` or `codex` as usual and just talk. Akane answers from the first message, with no slash command.');
+    out.push(`Next: start ${or(res.targets.map((c) => `\`${CLIENT_COMMANDS[c]}\``))} as usual and just talk. Akane answers from the first message, with no slash command.`);
   } else {
     out.push('New sessions pick up the change.');
   }
-  out.push('Restart any Claude Code / Codex session that was already running.');
+  out.push(`Restart any ${res.targets.map((c) => CLIENT_NAMES[c]).join(' / ')} session that was already running.`);
   if (res.results.some((r) => r.client === 'codex')) {
     out.push('Codex: if it asks you to review the talk-like-akane hook in /hooks, that is expected. Akane already works through AGENTS.md either way.');
   }
+  if (res.results.some((r) => r.client === 'gemini')) {
+    out.push('Gemini CLI: Akane works through GEMINI.md from the first message. The SessionStart reminder runs in folders you trust (current Gemini CLI versions ask once per folder and load no settings hooks in untrusted ones).');
+  }
+  if (res.results.some((r) => r.client === 'antigravity')) {
+    out.push('Antigravity: Akane is an always-on rule in the talk-like-akane plugin. Turn it off or on with `agy plugin disable talk-like-akane` / `agy plugin enable talk-like-akane`.');
+  }
   if (res.scope.scope === 'project') {
-    out.push('Project scope wrote files inside the repository (.claude/, .agents/, .codex/, AGENTS.md). They contain machine-specific paths, so do not commit them unless you mean to.');
+    out.push('Project scope wrote files inside the repository (.claude/, .agents/, .codex/, .gemini/, AGENTS.md, GEMINI.md, whichever apply). They contain machine-specific paths, so do not commit them unless you mean to.');
   }
   out.push('A persona is followed by the model, not enforced: hooks and instructions are installed, but character quality is not guaranteed.');
   ctx.out(out.join('\n') + '\n');

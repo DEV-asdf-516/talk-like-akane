@@ -5,12 +5,14 @@ import { detectClients, evidence } from './detect.mjs';
 import * as P from './paths.mjs';
 import { loadState } from './state.mjs';
 import { packageVersion, pkgRoot, STYLE_NAME } from './render.mjs';
-import { findOwnGroups } from './hooks.mjs';
+import { findOwnGroups, GEMINI_HOOK_NAME } from './hooks.mjs';
 import { claudeLocations } from './claude.mjs';
 import { codexLocations, effectiveAgentsFile, findBlock } from './codex.mjs';
+import { geminiLocations, GEMINI_CONTEXT_FILE } from './gemini.mjs';
+import { antigravityLocations, ANTIGRAVITY_PLUGIN } from './antigravity.mjs';
 import { findProjectRoot, CLIENT_NAMES } from './install.mjs';
 import { describeLanguage } from './locale.mjs';
-import { inspect, readBytesOrNull, sha256, displayPath, isWithin, EXIT } from './util.mjs';
+import { inspect, readBytesOrNull, sha256, displayPath, isWithin, stripJsonComments, canonicalPath, EXIT } from './util.mjs';
 
 const DEGRADED = new Set(['OVERRIDDEN', 'MISSING', 'MODIFIED', 'BROKEN', 'INACTIVE', 'CONFLICT']);
 
@@ -146,6 +148,14 @@ function ownedFileState(rec) {
   const b = readBytesOrNull(rec.path);
   if (!b) return { state: 'MISSING', path: rec.path };
   return { state: sha256(b) === rec.sha256 ? 'OK' : 'MODIFIED', path: rec.path };
+}
+
+/** The shared .agents/skills record this client consumes (schema 2), reported like any owned file. */
+function sharedSkillState(inst, client) {
+  const rec = (inst.shared ?? []).find((r) => r.kind === 'skill' && r.consumers?.includes(client));
+  const st = ownedFileState(rec);
+  if (rec) st.sharedWith = rec.consumers.filter((c) => c !== client);
+  return st;
 }
 
 function readMarker(ctx, profileId, client) {
@@ -293,7 +303,7 @@ function codexStatus(ctx, inst, rec, where) {
   const warnings = [];
   const info = [];
   const loc = codexLocations(ctx, inst.scope, inst.projectRoot);
-  const files = { skill: ownedFileState(rec.files?.skill) };
+  const files = { skill: rec.files?.skill ? ownedFileState(rec.files.skill) : sharedSkillState(inst, 'codex') };
   const config = readToml(path.join(P.codexHome(ctx), 'config.toml'));
   const topLevel = config?.get('') ?? {};
   const features = config?.get('features') ?? {};
@@ -352,6 +362,12 @@ function codexStatus(ctx, inst, rec, where) {
       hook = { state: 'TRUST_PENDING', detail: 'Codex asks you to review new hooks before they run. Open /hooks in Codex if you want the extra session-start reminder. Akane already works from AGENTS.md' };
     }
   }
+  if (inst.scope === 'user') {
+    const repoSkill = path.join(where.projectRoot, '.agents', 'skills', 'talk-like-akane', 'SKILL.md');
+    if (fs.existsSync(repoSkill) && files.skill.path && canonicalPath(repoSkill, ctx.platform) !== canonicalPath(files.skill.path, ctx.platform)) {
+      warnings.push(`a repository skill named talk-like-akane (${displayPath(repoSkill, ctx.home)}) may take precedence over this management skill in that repository (NEEDS_VERIFICATION)`);
+    }
+  }
   if (inst.scope === 'user' && ctx.env.CODEX_HOME) info.push(`CODEX_HOME is set; the management skill still lives in ${path.dirname(path.dirname(loc.skill))} (Codex reads user skills from $HOME/.agents/skills)`);
   info.push('Remote and cloud Codex environments do not read your local AGENTS.md or hooks.');
   return { client: 'codex', files, agents, hook, warnings, info };
@@ -390,6 +406,236 @@ function projectTrustLevel(config, root, platform) {
   return null;
 }
 
+// ---------------- Gemini CLI ----------------
+
+function readJsoncSafe(file) {
+  const b = readBytesOrNull(file);
+  if (!b) return { exists: false, data: null };
+  try {
+    const t = stripJsonComments(b.toString('utf8').replace(/^\uFEFF/, ''));
+    return { exists: true, data: t.trim() ? JSON.parse(t) : {} };
+  } catch (e) {
+    return { exists: true, data: null, error: `invalid JSON (${e.message})` };
+  }
+}
+
+/** Settings layers in Gemini CLI precedence order, highest first. The project layer only counts when trusted. */
+function geminiLayers(ctx, userSettings, workspaceDir) {
+  const sys = P.geminiSystemPaths(ctx);
+  const layers = [{ file: sys.settings, kind: 'system settings', ...readJsoncSafe(sys.settings) }];
+  const projectFile = path.join(workspaceDir, '.gemini', 'settings.json');
+  if (!userSettings || canonicalPath(projectFile, ctx.platform) !== canonicalPath(userSettings, ctx.platform)) {
+    layers.push({ file: projectFile, kind: 'project', ...readJsoncSafe(projectFile) });
+  }
+  if (userSettings) layers.push({ file: userSettings, kind: 'user', ...readJsoncSafe(userSettings) });
+  layers.push({ file: sys.defaults, kind: 'system defaults', ...readJsoncSafe(sys.defaults) });
+  return layers;
+}
+
+function firstSetting(layers, get) {
+  for (const l of layers) {
+    const v = l.data ? get(l.data) : undefined;
+    if (v !== undefined) return { value: v, layer: l };
+  }
+  return { value: undefined, layer: null };
+}
+
+const trustNorm = (p, platform) => {
+  const r = canonicalPath(p, platform);
+  return platform === 'darwin' ? r.toLowerCase() : r;
+};
+
+/**
+ * Gemini CLI folder trust for `dir`, mirroring its checkPathTrust: env overrides, then the folderTrust setting
+ * (on by default), then the longest matching rule in trustedFolders.json. An IDE trust signal cannot be seen here.
+ * Returns { trusted: true|false|undefined, why }.
+ */
+export function geminiTrust(ctx, layers, dir) {
+  const env = (n) => P.getEnv(ctx, n);
+  if (env('GEMINI_RESTRICTED_MODE') === 'true' || env('GEMINI_CLI_TRUST_WORKSPACE') === 'false') return { trusted: false, why: 'GEMINI_RESTRICTED_MODE / GEMINI_CLI_TRUST_WORKSPACE=false is set' };
+  if (env('GEMINI_CLI_TRUST_WORKSPACE') === 'true') return { trusted: true, why: 'GEMINI_CLI_TRUST_WORKSPACE=true' };
+  const ft = firstSetting(layers.filter((l) => l.kind !== 'project'), (d) => d?.security?.folderTrust?.enabled);
+  if (ft.value === false) return { trusted: true, why: `folder trust is off (${ft.layer.file})` };
+  let file;
+  try {
+    file = P.geminiTrustedFoldersPath(ctx);
+  } catch {
+    return { trusted: undefined, why: 'trusted folders file unknown' };
+  }
+  const tf = readJsoncSafe(file);
+  if (tf.error) return { trusted: undefined, why: `${file}: ${tf.error}` };
+  const rules = tf.data && typeof tf.data === 'object' && !Array.isArray(tf.data) ? tf.data : {};
+  const loc = trustNorm(dir, ctx.platform);
+  let best = null;
+  for (const [rulePath, level] of Object.entries(rules)) {
+    const effective = level === 'TRUST_PARENT' ? path.dirname(rulePath) : rulePath;
+    if (!isWithin(loc, trustNorm(effective, ctx.platform), ctx.platform)) continue;
+    if (!best || rulePath.length > best.rulePath.length) best = { rulePath, level };
+  }
+  if (!best) return { trusted: undefined, why: null };
+  if (best.level === 'DO_NOT_TRUST') return { trusted: false, why: `${file} marks ${best.rulePath} DO_NOT_TRUST` };
+  if (best.level === 'TRUST_FOLDER' || best.level === 'TRUST_PARENT') return { trusted: true, why: `${best.level} ${best.rulePath}` };
+  return { trusted: undefined, why: `unknown trust level ${JSON.stringify(best.level)} in ${file}` };
+}
+
+const asList = (v) => (Array.isArray(v) ? v : typeof v === 'string' ? [v] : []).map((x) => String(x).trim()).filter(Boolean);
+
+function geminiStatus(ctx, inst, rec, where) {
+  const warnings = [];
+  const info = [];
+  const files = { skill: sharedSkillState(inst, 'gemini') };
+  let loc;
+  try {
+    loc = geminiLocations(ctx, inst.scope, inst.projectRoot);
+  } catch (e) {
+    return { client: 'gemini', files, memory: { state: 'UNKNOWN', detail: e.message }, hook: { state: 'UNKNOWN', detail: e.message }, warnings, info };
+  }
+  const workspaceDir = inst.scope === 'project' ? inst.projectRoot : where.cwd;
+  let userGeminiDir = null;
+  try {
+    userGeminiDir = P.geminiHome(ctx);
+  } catch (e) {
+    warnings.push(`${e.message.replace(/ Nothing was changed\.$/, '')}; user-level Gemini CLI settings were not checked`);
+  }
+  const layers = geminiLayers(ctx, userGeminiDir && path.join(userGeminiDir, 'settings.json'), workspaceDir);
+  for (const l of layers) if (l.error) warnings.push(`${l.file}: ${l.error}`);
+  const trust = geminiTrust(ctx, layers, workspaceDir);
+  const trustedLayers = trust.trusted ? layers : layers.filter((l) => l.kind !== 'project');
+
+  // GEMINI.md block
+  let memory;
+  if (rec.memory?.path !== loc.memory) {
+    memory = { state: 'OVERRIDDEN', detail: `Gemini CLI now reads ${loc.memory}; the Akane block is in ${rec.memory?.path}. Run update to move it` };
+  } else {
+    const b = readBytesOrNull(loc.memory);
+    const found = b ? findBlock(b.toString('utf8')) : { state: 'absent' };
+    if (found.state === 'present') {
+      memory = sha256(found.region) === rec.memory.blockSha256 ? { state: 'ACTIVE', detail: `block in ${loc.memory}` } : { state: 'MODIFIED', detail: `block in ${loc.memory} was edited by hand` };
+    } else if (found.state === 'corrupt') memory = { state: 'CONFLICT', detail: `damaged markers in ${loc.memory}` };
+    else memory = { state: 'MISSING', detail: `no Akane block in ${loc.memory}` };
+  }
+  const fileName = firstSetting(trustedLayers, (d) => d?.context?.fileName);
+  if (fileName.value !== undefined) {
+    const names = asList(fileName.value);
+    if (!names.includes(GEMINI_CONTEXT_FILE) && memory.state === 'ACTIVE') {
+      memory = {
+        state: 'NEEDS_VERIFICATION',
+        detail: `context.fileName in ${fileName.layer.file} is ${JSON.stringify(fileName.value)}. The Gemini CLI docs read as if only those names load, while its current source still adds GEMINI.md; check with /memory show in Gemini CLI, or add "GEMINI.md" to context.fileName to be sure (talk-like-akane does not change that setting)`,
+      };
+    }
+  }
+  if (inst.scope === 'project' && memory.state === 'ACTIVE' && trust.trusted !== true) {
+    memory = { state: trust.trusted === false ? 'OVERRIDDEN' : 'TRUST_PENDING', detail: `Gemini CLI reads project GEMINI.md files only in trusted folders, and ${inst.projectRoot} is ${trust.trusted === false ? 'not trusted' : 'not trusted yet'}${trust.why ? ` (${trust.why})` : ''}` };
+  }
+  if (inst.scope === 'user') {
+    const root = where.projectRoot;
+    const projectDocs = [];
+    for (let d = path.resolve(where.cwd); ; d = path.dirname(d)) {
+      const f = path.join(d, GEMINI_CONTEXT_FILE);
+      if (fs.existsSync(f) && canonicalPath(f, ctx.platform) !== canonicalPath(loc.memory, ctx.platform)) projectDocs.push(f);
+      if (!isWithin(d, root, ctx.platform) || d === root || path.dirname(d) === d) break;
+    }
+    if (projectDocs.length) info.push(`project context (${projectDocs.map((f) => displayPath(f, ctx.home)).join(', ')}) is loaded after the global GEMINI.md and can override tone; Akane yields to it by design`);
+  }
+
+  // SessionStart hook
+  let hook;
+  const settingsNow = readJsoncSafe(rec.settings.path);
+  const list = settingsNow.data?.hooks?.SessionStart;
+  const idx = findOwnGroups(list, 'gemini', inst.profileId);
+  const handler = idx.length ? list[idx[0]]?.hooks?.find((h) => typeof h?.command === 'string' && h.command.includes('--client gemini ')) : null;
+  const enabled = firstSetting(trustedLayers, (d) => d?.hooksConfig?.enabled);
+  const disabledBy = trustedLayers.find((l) => {
+    const names = [...asList(l.data?.hooksConfig?.disabled), ...asList(l.data?.hooks?.disabled)];
+    return handler && (names.includes(handler.name ?? '') || names.includes(handler.command));
+  });
+  if (settingsNow.error) hook = { state: 'BROKEN', detail: `${rec.settings.path}: ${settingsNow.error}` };
+  else if (idx.length === 0) hook = { state: 'MISSING', detail: `no talk-like-akane SessionStart entry in ${rec.settings.path}` };
+  else if (enabled.value === false) hook = { state: 'OVERRIDDEN', detail: `hooksConfig.enabled is false in ${enabled.layer.file}, so Gemini CLI runs no hooks` };
+  else if (disabledBy) hook = { state: 'OVERRIDDEN', detail: `"${handler.name ?? handler.command}" is listed in hooksConfig.disabled in ${disabledBy.file}` };
+  else {
+    const problem = hookRuntimeProblem(ctx, handler?.command);
+    const ran = markerVerdict(readMarker(ctx, inst.profileId, 'gemini'), rec.settings.hookRegisteredAt);
+    if (problem) hook = { state: 'BROKEN', detail: problem };
+    else if (trust.trusted === false) hook = { state: 'OVERRIDDEN', detail: `this folder is not trusted (${trust.why}), and current Gemini CLI versions load no settings hooks there. GEMINI.md still applies` };
+    else if (ran) hook = { state: 'VERIFIED', detail: ran };
+    else if (trust.trusted === undefined) hook = { state: 'TRUST_PENDING', detail: `${workspaceDir} has no Gemini CLI folder-trust decision yet${trust.why ? ` (${trust.why})` : ''}. Current Gemini CLI versions ask when they start there and load settings hooks only after you trust the folder. GEMINI.md applies either way` };
+    else hook = { state: 'REGISTERED', detail: 'registered in settings.json; not seen running yet (start a new Gemini CLI session)' };
+  }
+  // Skill precedence (Gemini CLI docs): workspace beats user, and within a tier .agents/skills beats .gemini/skills.
+  // Workspace skills load only in trusted folders. Akane itself never depends on the skill.
+  const ownSkill = files.skill.path ? canonicalPath(files.skill.path, ctx.platform) : null;
+  const skillAt = (dir) => {
+    const f = path.join(dir, 'talk-like-akane', 'SKILL.md');
+    return fs.existsSync(f) && canonicalPath(f, ctx.platform) !== ownSkill ? f : null;
+  };
+  const shadows = [path.join(workspaceDir, '.agents', 'skills'), path.join(workspaceDir, '.gemini', 'skills')].map(skillAt).filter(Boolean);
+  if (inst.scope === 'user' && shadows.length) {
+    warnings.push(`a workspace skill named talk-like-akane (${shadows.map((f) => displayPath(f, ctx.home)).join(', ')}) takes precedence over this management skill in that folder when it is trusted`);
+  } else if (inst.scope === 'project' && shadows.length) {
+    info.push(`another talk-like-akane skill exists at ${shadows.map((f) => displayPath(f, ctx.home)).join(', ')}; the .agents/skills copy installed here wins within the workspace tier`);
+  }
+  const userGeminiSkill = userGeminiDir && skillAt(path.join(userGeminiDir, 'skills'));
+  if (userGeminiSkill) info.push(`${displayPath(userGeminiSkill, ctx.home)} also exists; ${inst.scope === 'user' ? 'the .agents/skills copy installed here wins within the user tier' : 'the workspace copy installed here wins over it'}`);
+  const skillsEnabled = firstSetting(trustedLayers, (d) => d?.skills?.enabled);
+  if (skillsEnabled.value === false) warnings.push(`skills.enabled is false in ${skillsEnabled.layer.file}, so Gemini CLI does not load the management skill (Akane itself does not need it)`);
+  const disabledSkill = trustedLayers.find((l) => asList(l.data?.skills?.disabled).includes('talk-like-akane'));
+  if (disabledSkill) warnings.push(`the talk-like-akane skill is listed as disabled in ${disabledSkill.file} (/skills disable); Akane itself does not need it`);
+  if (P.getEnv(ctx, 'GEMINI_CLI_HOME')) info.push(`GEMINI_CLI_HOME is set: Gemini CLI reads ${displayPath(loc.dir, ctx.home)} and its user skills from ${displayPath(path.dirname(path.dirname(loc.skill)), ctx.home)}`);
+  if (inst.scope === 'project' && path.resolve(where.cwd) !== path.resolve(inst.projectRoot)) {
+    info.push(`Gemini CLI reads project settings (and this hook) from .gemini/settings.json in the directory it is started from; start gemini in ${inst.projectRoot} (NEEDS_VERIFICATION for subdirectories)`);
+  }
+  info.push('Check inside Gemini CLI: /memory show lists the loaded GEMINI.md content, /hooks panel shows the hook.');
+  return { client: 'gemini', files, memory, hook, warnings, info };
+}
+
+// ---------------- Antigravity ----------------
+
+function antigravityStatus(ctx, inst, rec, where) {
+  const warnings = [];
+  const info = [];
+  const loc = antigravityLocations(ctx, inst.scope, inst.projectRoot);
+  const f = rec.files ?? {};
+  const files = { skill: ownedFileState(f.skill), manifest: ownedFileState(f.manifest), rule: ownedFileState(f.rule), hooks: ownedFileState(f.hooks) };
+  const configFile = path.join(P.antigravityConfigDir(ctx), 'config.json');
+  const config = readJsoncSafe(configFile);
+  if (config.error) warnings.push(`${configFile}: ${config.error}`);
+  const entry = config.data?.plugins?.[ANTIGRAVITY_PLUGIN];
+  const disabled = entry?.enabled === false;
+  const off = { state: 'OVERRIDDEN', detail: `the ${ANTIGRAVITY_PLUGIN} plugin is disabled in ${configFile}; turn it back on with \`agy plugin enable ${ANTIGRAVITY_PLUGIN}\`` };
+  const fileProblem = (st, what) => (st.state === 'OK' ? null : { state: st.state === 'MISSING' ? 'MISSING' : 'MODIFIED', detail: `${what} ${st.state.toLowerCase()}: ${st.path ?? loc.dir}` });
+
+  let rule = fileProblem(files.rule, 'rule file') ?? fileProblem(files.manifest, 'plugin.json');
+  if (!rule) rule = disabled ? off : { state: 'ACTIVE', detail: `always-on rule ${displayPath(f.rule.path, ctx.home)} (plugin enabled${entry ? ` in ${displayPath(configFile, ctx.home)}` : ' by default'})` };
+
+  let hook = fileProblem(files.hooks, 'hooks.json');
+  if (!hook) {
+    const hooks = readJsoncSafe(f.hooks.path);
+    const handler = hooks.data?.[ANTIGRAVITY_PLUGIN]?.SessionStart?.[0];
+    const problem = hookRuntimeProblem(ctx, handler?.command);
+    const ran = markerVerdict(readMarker(ctx, inst.profileId, 'antigravity'), rec.hookRegisteredAt);
+    if (disabled) hook = off;
+    else if (problem) hook = { state: 'BROKEN', detail: problem };
+    else if (ran) hook = { state: 'VERIFIED', detail: ran };
+    else hook = { state: 'REGISTERED', detail: 'in the plugin hooks.json; not seen running yet (start a new Antigravity session)' };
+  }
+
+  // Directory rules (GEMINI.md / AGENTS.md from the working directory up to the repository root) load alongside.
+  const root = inst.scope === 'project' ? inst.projectRoot : where.projectRoot;
+  const docs = [];
+  for (let d = path.resolve(where.cwd); ; d = path.dirname(d)) {
+    for (const n of ['AGENTS.md', 'GEMINI.md']) if (fs.existsSync(path.join(d, n))) docs.push(path.join(d, n));
+    if (!isWithin(d, root, ctx.platform) || d === root || path.dirname(d) === d) break;
+  }
+  if (docs.length) info.push(`directory rules (${docs.map((x) => displayPath(x, ctx.home)).join(', ')}) also apply here and can override tone; Akane yields to them by design`);
+  if (inst.scope === 'user') {
+    const projectPlugin = path.join(where.projectRoot, '.agents', 'plugins', ANTIGRAVITY_PLUGIN);
+    if (fs.existsSync(projectPlugin)) info.push(`a workspace plugin with the same name (${displayPath(projectPlugin, ctx.home)}) takes precedence in that repository`);
+  }
+  info.push('The plugin lives in Antigravity\'s shared config, so other Antigravity apps that read it (desktop app, IDE) may pick it up too (NEEDS_VERIFICATION).');
+  return { client: 'antigravity', files, rule, hook, warnings, info };
+}
+
 // ---------------- report ----------------
 
 export function computeStatus(ctx, { projectRoot } = {}) {
@@ -408,7 +654,8 @@ export function computeStatus(ctx, { projectRoot } = {}) {
     const targets = {};
     for (const [client, rec] of Object.entries(inst.targets ?? {})) {
       try {
-        targets[client] = client === 'claude' ? claudeStatus(ctx, inst, rec, where) : codexStatus(ctx, inst, rec, where);
+        const fn = { claude: claudeStatus, codex: codexStatus, gemini: geminiStatus, antigravity: antigravityStatus }[client];
+        targets[client] = fn ? fn(ctx, inst, rec, where) : { client, error: `unknown client ${client}`, warnings: [], info: [] };
       } catch (e) {
         targets[client] = { client, error: e.message, warnings: [], info: [] };
       }
@@ -423,7 +670,12 @@ export function computeStatus(ctx, { projectRoot } = {}) {
     cliVersion: packageVersion(),
     dataDir: P.dataDir(ctx),
     stateError,
-    detected: { claude: { ...det.claude, evidence: evidence(det.claude) }, codex: { ...det.codex, evidence: evidence(det.codex) } },
+    detected: {
+      claude: { ...det.claude, evidence: evidence(det.claude) },
+      codex: { ...det.codex, evidence: evidence(det.codex) },
+      gemini: { ...det.gemini, evidence: evidence(det.gemini) },
+      antigravity: { ...det.antigravity, evidence: evidence(det.antigravity) },
+    },
     runtime: { runner: P.runnerPath(ctx), present: !!runnerBytes, matchesThisVersion: !!runnerBytes && !!pkgRunner && runnerBytes.equals(pkgRunner) },
     installs,
     orphans,
@@ -439,6 +691,16 @@ function findOrphans(ctx) {
   const eff = effectiveAgentsFile(x.agentsDir);
   const b = readBytesOrNull(eff.file);
   if (b && findBlock(b.toString('utf8')).state !== 'absent') out.push(`${eff.file} (Akane block)`);
+  try {
+    const g = geminiLocations(ctx, 'user');
+    if (g.skill !== x.skill && inspect(g.skill).exists) out.push(g.skill);
+    const gb = readBytesOrNull(g.memory);
+    if (gb && findBlock(gb.toString('utf8')).state !== 'absent') out.push(`${g.memory} (Akane block)`);
+  } catch {
+    /* GEMINI_CLI_HOME unusable: nothing to look at */
+  }
+  const ag = antigravityLocations(ctx, 'user');
+  if (inspect(ag.rule).exists) out.push(ag.dir);
   return out;
 }
 
@@ -448,7 +710,7 @@ export function statusExitCode(report) {
   for (const inst of report.installs) {
     for (const t of Object.values(inst.targets)) {
       if (t.error) return EXIT.CONFLICT;
-      const states = [t.outputStyle?.state, t.agents?.state, t.hook?.state, ...Object.values(t.files ?? {}).map((f) => f.state)];
+      const states = [t.outputStyle?.state, t.agents?.state, t.memory?.state, t.rule?.state, t.hook?.state, ...Object.values(t.files ?? {}).map((f) => f.state)];
       if (states.some((s) => DEGRADED.has(s))) return EXIT.CONFLICT;
     }
   }
@@ -467,10 +729,15 @@ export function formatTarget(ctx, t) {
   }
   const short = (s) => (s && ctx.home ? String(s).split(ctx.home).join('~') : s);
   const row = (label, state, detail) => lines.push(`    ${pad(label, 18)} ${pad(state, 13)} ${short(detail) ?? ''}`.trimEnd());
-  row('management skill', t.files.skill.state, dp(t.files.skill.path));
+  const shared = t.files.skill.sharedWith?.length ? ` (shared with ${t.files.skill.sharedWith.map((c) => CLIENT_NAMES[c]).join(', ')})` : '';
+  row('management skill', t.files.skill.state, `${dp(t.files.skill.path)}${shared}`);
   if (t.client === 'claude') {
     row('output style file', t.files.style.state, dp(t.files.style.path));
     row('outputStyle', t.outputStyle.state, t.outputStyle.detail);
+  } else if (t.client === 'gemini') {
+    row('GEMINI.md block', t.memory.state, t.memory.detail);
+  } else if (t.client === 'antigravity') {
+    row('plugin rule', t.rule.state, t.rule.detail);
   } else {
     row('AGENTS block', t.agents.state, t.agents.detail);
   }
@@ -485,7 +752,9 @@ export function formatStatus(ctx, r) {
   const out = [];
   out.push(`talk-like-akane ${r.cliVersion} status (read-only)`);
   out.push(`data dir: ${dp(r.dataDir)}`);
-  out.push(`detected: Claude Code: ${r.detected.claude.detected ? 'yes' : 'no'} (${r.detected.claude.evidence}); Codex: ${r.detected.codex.detected ? 'yes' : 'no'} (${r.detected.codex.evidence})`);
+  out.push(
+    `detected: Claude Code: ${r.detected.claude.detected ? 'yes' : 'no'} (${r.detected.claude.evidence}); Codex: ${r.detected.codex.detected ? 'yes' : 'no'} (${r.detected.codex.evidence}); Gemini CLI: ${r.detected.gemini.detected ? 'yes' : 'no'} (${r.detected.gemini.evidence}); Antigravity: ${r.detected.antigravity.detected ? 'yes' : 'no'} (${r.detected.antigravity.evidence})`,
+  );
   if (r.stateError) out.push(`! ${r.stateError}`);
   if (r.installs.length === 0) {
     out.push('', 'Not installed. Install with: npx -y talk-like-akane@latest');
@@ -498,6 +767,9 @@ export function formatStatus(ctx, r) {
     for (const t of Object.values(inst.targets)) out.push(...formatTarget(ctx, t));
   }
   if (r.runtime.present && !r.runtime.matchesThisVersion) out.push('', `- hook runner at ${dp(r.runtime.runner)} differs from this CLI version (run update to refresh it)`);
-  out.push('', 'States: ACTIVE/VERIFIED = confirmed; REGISTERED = written, not seen running yet; TRUST_PENDING = waiting for your review in Codex /hooks; UNKNOWN = cannot be verified locally; OVERRIDDEN = something with higher precedence wins.');
+  out.push(
+    '',
+    'States: ACTIVE/VERIFIED = confirmed (VERIFIED = the hook ran; it says nothing about how well the model stays in character); REGISTERED = written, not seen running yet; TRUST_PENDING = waiting for your review in Codex /hooks or for a Gemini CLI folder-trust decision; NEEDS_VERIFICATION / UNKNOWN = cannot be confirmed locally; OVERRIDDEN = something with higher precedence wins.',
+  );
   return out.join('\n') + '\n';
 }

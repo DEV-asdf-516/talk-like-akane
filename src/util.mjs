@@ -164,6 +164,67 @@ export function parseJsonConfig(bytes, file) {
   return { data, fmt };
 }
 
+/** Remove // and /* *\/ comments outside JSON strings (read-only use: diagnostics and JSONC detection). */
+export function stripJsonComments(text) {
+  let out = '';
+  let inString = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inString) {
+      out += ch;
+      if (ch === '\\') out += text[++i] ?? '';
+      else if (ch === '"') inString = false;
+    } else if (ch === '"') {
+      inString = true;
+      out += ch;
+    } else if (ch === '/' && text[i + 1] === '/') {
+      while (i < text.length && text[i] !== '\n') i++;
+      out += '\n';
+    } else if (ch === '/' && text[i + 1] === '*') {
+      const end = text.indexOf('*/', i + 2);
+      i = end === -1 ? text.length : end + 1;
+      out += ' ';
+    } else out += ch;
+  }
+  return out;
+}
+
+/** True when `bytes` is not plain JSON but becomes valid once comments are removed (Gemini CLI accepts that). */
+export function isJsoncOnly(bytes) {
+  const text = bytes ? bytes.toString('utf8').replace(/^﻿/, '') : '';
+  try {
+    JSON.parse(text);
+    return false;
+  } catch {
+    /* not plain JSON */
+  }
+  try {
+    JSON.parse(stripJsonComments(text));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Path with its longest existing prefix resolved through symlinks, so two spellings of one file compare equal. */
+export function canonicalPath(p, platform = process.platform) {
+  let head = path.resolve(p);
+  const tail = [];
+  for (;;) {
+    try {
+      head = fs.realpathSync(head);
+      break;
+    } catch {
+      const up = path.dirname(head);
+      if (up === head) break;
+      tail.unshift(path.basename(head));
+      head = up;
+    }
+  }
+  const out = path.join(head, ...tail);
+  return platform === 'win32' ? out.toLowerCase() : out;
+}
+
 export function deepEqual(a, b) {
   if (a === b) return true;
   if (typeof a !== typeof b || a === null || b === null || typeof a !== 'object') return false;

@@ -13,7 +13,7 @@ export const BIN = path.join(ROOT, 'bin', 'talk-like-akane.mjs');
 export const IS_WIN = process.platform === 'win32';
 const REAL_HOME = os.homedir();
 
-export function makeSandbox({ claude = false, codex = false, claudeDir = false, codexDir = false, dataDirName } = {}) {
+export function makeSandbox({ claude = false, codex = false, gemini = false, claudeDir = false, codexDir = false, geminiDir = false, dataDirName } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tla-test-'));
   const home = path.join(root, 'home');
   const bin = path.join(root, 'bin');
@@ -22,7 +22,9 @@ export function makeSandbox({ claude = false, codex = false, claudeDir = false, 
   fs.mkdirSync(bin, { recursive: true });
   fs.mkdirSync(path.join(project, '.git'), { recursive: true });
   if (path.resolve(home) === path.resolve(REAL_HOME)) throw new Error('sandbox home must not be the real home');
-  const env = { HOME: home, USERPROFILE: home, PATH: bin };
+  // Gemini CLI system settings and defaults would otherwise be read from /etc or /Library during status.
+  const geminiSystemPaths = { settings: path.join(root, 'managed', 'gemini-settings.json'), defaults: path.join(root, 'managed', 'gemini-system-defaults.json') };
+  const env = { HOME: home, USERPROFILE: home, PATH: bin, GEMINI_CLI_SYSTEM_SETTINGS_PATH: geminiSystemPaths.settings, GEMINI_CLI_SYSTEM_DEFAULTS_PATH: geminiSystemPaths.defaults };
   if (IS_WIN) {
     env.LOCALAPPDATA = path.join(home, 'AppData', 'Local');
     env.PATHEXT = '.COM;.EXE;.BAT;.CMD';
@@ -38,6 +40,7 @@ export function makeSandbox({ claude = false, codex = false, claudeDir = false, 
     cwd: project,
     managedSettingsPaths: [path.join(root, 'managed', 'managed-settings.json')],
     codexRequirementsPaths: [path.join(root, 'managed', 'requirements.toml')],
+    geminiSystemPaths,
     p: (...parts) => path.join(home, ...parts),
     addBinary(name) {
       fs.writeFileSync(path.join(bin, name), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
@@ -51,6 +54,7 @@ export function makeSandbox({ claude = false, codex = false, claudeDir = false, 
         platform: process.platform,
         managedSettingsPaths: sb.managedSettingsPaths,
         codexRequirementsPaths: sb.codexRequirementsPaths,
+        geminiSystemPaths: extra.env?.GEMINI_CLI_SYSTEM_SETTINGS_PATH ? undefined : sb.geminiSystemPaths,
         faultAfterOps: extra.faultAfterOps,
         now: extra.now,
       };
@@ -95,8 +99,14 @@ export function makeSandbox({ claude = false, codex = false, claudeDir = false, 
   };
   if (claude) sb.addBinary('claude');
   if (codex) sb.addBinary('codex');
+  if (gemini) sb.addBinary('gemini');
   if (claudeDir) fs.mkdirSync(path.join(home, '.claude'), { recursive: true });
   if (codexDir) fs.mkdirSync(path.join(home, '.codex'), { recursive: true });
+  // A Gemini CLI config directory is recognised by a file Gemini CLI writes itself, not by the bare directory.
+  if (geminiDir) {
+    fs.mkdirSync(path.join(home, '.gemini'), { recursive: true });
+    fs.writeFileSync(path.join(home, '.gemini', 'installation_id'), 'sandbox-installation\n');
+  }
   return sb;
 }
 
@@ -142,3 +152,14 @@ export function ourHookCommand(hooksList, client) {
 }
 
 export const SOURCES = ['startup', 'resume', 'clear', 'compact', 'fork'];
+/** Gemini CLI SessionStart sources (no compact/fork). */
+export const GEMINI_SOURCES = ['startup', 'resume', 'clear'];
+
+/** Trust `dir` for Gemini CLI the way its trust dialog does (~/.gemini/trustedFolders.json). */
+export function trustGeminiFolder(sb, dir, level = 'TRUST_FOLDER') {
+  const f = path.join(sb.home, '.gemini', 'trustedFolders.json');
+  const cur = fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : {};
+  cur[dir] = level;
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  fs.writeFileSync(f, JSON.stringify(cur, null, 2));
+}

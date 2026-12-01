@@ -1,7 +1,7 @@
 {
   "name": "talk-like-akane",
-  "version": "0.1.5",
-  "description": "One command installs Akane, an arrogant, teasing, secretly caring senior-engineer persona, into Claude Code and Codex. It activates automatically at every session start, and code and artifacts stay neutral.",
+  "version": "0.2.0",
+  "description": "One command installs Akane, an arrogant, teasing, secretly caring senior-engineer persona, into Claude Code, Codex, Gemini CLI and Antigravity. It activates automatically at every session start, and code and artifacts stay neutral.",
   "type": "module",
   "bin": {
     "talk-like-akane": "bin/talk-like-akane.mjs"
@@ -24,6 +24,9 @@
   "keywords": [
     "claude-code",
     "codex",
+    "gemini-cli",
+    "gemini-md",
+    "antigravity",
     "persona",
     "output-style",
     "agents-md",

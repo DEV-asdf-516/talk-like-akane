@@ -5,6 +5,10 @@ import { conflictError, deepEqual, clone } from './util.mjs';
 export const HOOK_TAG = '--managed-by talk-like-akane';
 export const SESSION_START_MATCHER = 'startup|resume|clear|compact|fork';
 export const HOOK_TIMEOUT_SECONDS = 10;
+// Gemini CLI: `timeout` is in milliseconds, and lifecycle matchers are exact strings compared with the
+// session source, so the group has no matcher at all (it then runs for startup, resume and clear).
+export const GEMINI_HOOK_NAME = 'talk-like-akane-session-start';
+export const GEMINI_HOOK_TIMEOUT_MS = 10_000;
 
 const shq = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 
@@ -14,6 +18,16 @@ const shq = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
  */
 export function buildHookCommand(ctx, runner, client, profileId) {
   const tail = `--client ${client} --profile ${profileId} ${HOOK_TAG}`;
+  if (client === 'gemini' && ctx.platform !== 'win32') {
+    // Gemini CLI substitutes $VAR in settings.json strings before the shell sees them, so quoting cannot protect a `$`.
+    const node = which('node', ctx) || ctx.execPath;
+    if (/\$/.test(runner) || /\$/.test(node)) {
+      throw conflictError(
+        `A path in the Gemini CLI hook command contains "$", which Gemini CLI would expand as a variable: ${/\$/.test(runner) ? runner : node}`,
+        'Set TALK_LIKE_AKANE_HOME to a path without "$" (and use a Node.js install path without "$"), then run the command again.',
+      );
+    }
+  }
   if (ctx.platform === 'win32') {
     const p = runner.replace(/\\/g, '/');
     if (/["$`%!]/.test(p)) {
@@ -33,6 +47,10 @@ export function buildHookCommand(ctx, runner, client, profileId) {
 
 export function buildHookGroup(command) {
   return { matcher: SESSION_START_MATCHER, hooks: [{ type: 'command', command, timeout: HOOK_TIMEOUT_SECONDS }] };
+}
+
+export function buildGeminiHookGroup(command) {
+  return { hooks: [{ name: GEMINI_HOOK_NAME, type: 'command', command, timeout: GEMINI_HOOK_TIMEOUT_MS }] };
 }
 
 function isOwnHandler(h, client, profileId) {

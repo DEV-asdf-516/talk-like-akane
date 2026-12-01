@@ -73,7 +73,9 @@ jobs:
           # Verify the version this run published, not whatever `latest` happens to be.
           VERSION="$(node -p "require('./package.json').version")"
           TMP="$(mktemp -d)"
-          mkdir -p "$TMP/home/.claude" "$TMP/home/.codex"
+          mkdir -p "$TMP/home/.claude" "$TMP/home/.codex" "$TMP/home/.gemini"
+          echo smoke > "$TMP/home/.gemini/installation_id"
+          mkdir -p "$TMP/home/.gemini/antigravity"
           export HOME="$TMP/home" USERPROFILE="$TMP/home" LOCALAPPDATA="$TMP/home/AppData/Local"
           # npm keeps a new version "being processed" for several minutes after publishing.
           for i in $(seq 1 40); do

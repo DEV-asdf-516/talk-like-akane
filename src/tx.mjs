@@ -2,18 +2,29 @@
 // and roll back every applied change if anything fails.
 import fs from 'node:fs';
 import path from 'node:path';
-import { TlaError, EXIT, atomicWrite, bufEqual, readBytesOrNull, toBuffer, isDirSync } from './util.mjs';
+import { TlaError, EXIT, atomicWrite, bufEqual, readBytesOrNull, toBuffer, isDirSync, canonicalPath } from './util.mjs';
 
 export class Plan {
   constructor() {
-    this.ops = []; // { file, before: Buffer|null, after: Buffer|null, label, mode }
+    this.ops = []; // { file, key, before: Buffer|null, after: Buffer|null, label, mode, owner }
     this.rmdirs = []; // directories to remove after success, only if empty
+    this.owner = null; // the client whose changes are being planned right now (set by install.mjs)
   }
 
   /** Record a desired change. `before` is what we read at plan time; null means the file is absent. */
   put(file, before, after, { label, mode } = {}) {
     const a = toBuffer(after);
-    const existing = this.ops.find((o) => o.file === file);
+    // Compare real locations: a symlinked config and its target are one file, whatever the spelling.
+    const key = canonicalPath(file);
+    const existing = this.ops.find((o) => o.key === key);
+    if (existing && existing.owner && this.owner && existing.owner !== this.owner) {
+      // Two clients' managed files resolve to one real file (for example GEMINI.md symlinked to AGENTS.md).
+      // Merging both edits is impossible without one silently overwriting the other.
+      throw new TlaError('CONFLICT', `${file} is managed for both ${existing.owner} and ${this.owner} (one path probably links to the other). talk-like-akane cannot keep two separate entries in one file. Nothing was changed.`, {
+        exitCode: EXIT.CONFLICT,
+        hint: 'Install for one of these clients only (--target), or stop sharing the file between them.',
+      });
+    }
     if (existing) {
       existing.after = a;
       if (label) existing.label = label;
@@ -21,7 +32,7 @@ export class Plan {
       return;
     }
     if (bufEqual(before, a)) return;
-    this.ops.push({ file, before: before ?? null, after: a, label: label ?? path.basename(file), mode });
+    this.ops.push({ file, key, before: before ?? null, after: a, label: label ?? path.basename(file), mode, owner: this.owner });
   }
 
   rmdirIfEmpty(dir) {

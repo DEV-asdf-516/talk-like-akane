@@ -2,9 +2,43 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { statePath, dataDir } from './paths.mjs';
-import { conflictError, readBytesOrNull, TlaError, EXIT } from './util.mjs';
+import { conflictError, readBytesOrNull, TlaError, EXIT, clone, isWithin } from './util.mjs';
 
-export const STATE_SCHEMA = 1;
+// Schema 2 (0.2.0): adds Gemini CLI targets and `shared`, the files several clients read from one path
+// (the .agents/skills management skill used by Codex and Gemini CLI), each with its consumer set.
+export const STATE_SCHEMA = 2;
+
+/**
+ * Schema 1 (0.1.x) -> 2, in memory and lossless. The Codex management skill record
+ * (targets.codex.files.skill) becomes a shared asset consumed by Codex. The directories Codex created on
+ * the way to that skill are copied to the asset as well, so the last consumer to leave removes them.
+ * Nothing is written here: the next mutating command saves the new shape.
+ */
+export function migrateState(data) {
+  if (data.schema === STATE_SCHEMA) return data;
+  const out = clone(data);
+  for (const inst of Object.values(out.installs)) {
+    if (!inst || typeof inst !== 'object') continue;
+    const codex = inst.targets?.codex;
+    const skill = codex?.files?.skill;
+    if (skill && typeof skill.path === 'string') {
+      inst.shared = [
+        ...(Array.isArray(inst.shared) ? inst.shared : []),
+        {
+          kind: 'skill',
+          path: skill.path,
+          sha256: skill.sha256,
+          createdFile: skill.createdFile,
+          consumers: ['codex'],
+          createdDirs: (codex.createdDirs ?? []).filter((d) => isWithin(skill.path, d)),
+        },
+      ];
+      delete codex.files.skill;
+    }
+  }
+  out.schema = STATE_SCHEMA;
+  return out;
+}
 
 export function loadState(ctx) {
   const file = statePath(ctx);
@@ -22,7 +56,7 @@ export function loadState(ctx) {
   if (data.schema > STATE_SCHEMA) {
     throw conflictError(`State file ${file} was written by a newer talk-like-akane (schema ${data.schema}).`, 'Run the latest version: npx -y talk-like-akane@latest');
   }
-  return { file, before, data };
+  return { file, before, data: migrateState(data), migratedFrom: data.schema === STATE_SCHEMA ? null : data.schema ?? 1 };
 }
 
 export function serializeState(data) {

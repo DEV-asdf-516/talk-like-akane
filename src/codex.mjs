@@ -1,11 +1,14 @@
-// Codex adapter: one managed block in the effective AGENTS file, a management skill, and a SessionStart hook.
+// Codex adapter: one managed block in the effective AGENTS file and a SessionStart hook.
+// The management skill in .agents/skills is shared with Gemini CLI and planned once by install.mjs.
 import fs from 'node:fs';
 import path from 'node:path';
 import { codexHome, agentsSkillsHome } from './paths.mjs';
-import { renderAgentsBlock, renderSkill, BLOCK_START, BLOCK_END } from './render.mjs';
+import { renderAgentsBlock } from './render.mjs';
 import { buildHookGroup, upsertSessionStart, removeSessionStart } from './hooks.mjs';
-import { parseJsonConfig, stringifyJson, deepEqual, clone, conflictError, sha256, detectTextFormat, inspect } from './util.mjs';
-import { readEditableConfig, planOwnedFile, planOwnedRemoval, planBackup, readBackup, missingAncestors, unionDirs } from './managed.mjs';
+import { parseJsonConfig, stringifyJson, deepEqual, clone, conflictError, inspect } from './util.mjs';
+import { readEditableConfig, planOwnedRemoval, planBackup, readBackup, missingAncestors, unionDirs, upsertBlock, removeBlock } from './managed.mjs';
+
+export { findBlock, upsertBlock, removeBlock } from './managed.mjs';
 
 export function codexLocations(ctx, scope, root) {
   if (scope === 'user') {
@@ -35,72 +38,11 @@ export function effectiveAgentsFile(dir) {
   return { file: main, kind: 'AGENTS.md', other: override };
 }
 
-function indicesOf(text, needle) {
-  const out = [];
-  for (let i = text.indexOf(needle); i !== -1; i = text.indexOf(needle, i + 1)) out.push(i);
-  return out;
-}
-
-export function findBlock(text) {
-  const body = text.startsWith('﻿') ? text.slice(1) : text;
-  const offset = text.length - body.length;
-  const s = indicesOf(body, BLOCK_START);
-  const e = indicesOf(body, BLOCK_END);
-  if (s.length === 0 && e.length === 0) return { state: 'absent' };
-  if (s.length === 1 && e.length === 1 && s[0] < e[0]) {
-    const start = offset + s[0];
-    const end = offset + e[0] + BLOCK_END.length;
-    return { state: 'present', start, end, region: text.slice(start, end) };
-  }
-  return { state: 'corrupt', starts: s.length, ends: e.length };
-}
-
-/** Insert or replace the managed block. Content outside the block stays byte-for-byte identical. */
-export function upsertBlock(text, renderBlock, prevRec, file) {
-  const eol = detectTextFormat(text).eol;
-  const block = renderBlock(eol);
-  const found = findBlock(text);
-  if (found.state === 'corrupt') {
-    throw conflictError(`${file} has damaged or duplicate talk-like-akane markers (${found.starts} start, ${found.ends} end). Nothing was changed.`, `Fix the file so it has exactly one ${BLOCK_START} ... ${BLOCK_END} pair (or none), then run the command again.`);
-  }
-  if (found.state === 'present') {
-    if (found.region === block) return { text, sep: prevRec?.sep ?? '', trailing: prevRec?.trailing ?? eol, blockSha256: sha256(block), changed: false };
-    if (!prevRec || sha256(found.region) !== prevRec.blockSha256) {
-      throw conflictError(
-        prevRec ? `The talk-like-akane block in ${file} was edited by hand. Nothing was changed.` : `${file} already contains a talk-like-akane block that this installation did not record. Nothing was changed.`,
-        'Remove the block (from the start marker through the end marker) or undo the edit, then run the command again.',
-      );
-    }
-    return { text: text.slice(0, found.start) + block + text.slice(found.end), sep: prevRec.sep, trailing: prevRec.trailing, blockSha256: sha256(block), changed: true };
-  }
-  const hasBom = text.startsWith('﻿');
-  const body = hasBom ? text.slice(1) : text;
-  let sep = '';
-  if (body.length > 0) {
-    if (/\n[ \t]*\r?\n$/.test(body)) sep = '';
-    else if (body.endsWith('\n')) sep = eol;
-    else sep = eol + eol;
-  }
-  return { text: text + sep + block + eol, sep, trailing: eol, blockSha256: sha256(block), changed: true };
-}
-
-export function removeBlock(text, rec) {
-  const found = findBlock(text);
-  if (found.state === 'absent') return { text, status: 'missing' };
-  if (found.state === 'corrupt') return { text, status: 'corrupt' };
-  if (sha256(found.region) !== rec.blockSha256) return { text, status: 'edited' };
-  let s = found.start;
-  let e = found.end;
-  if (rec.trailing && text.startsWith(rec.trailing, e)) e += rec.trailing.length;
-  if (rec.sep && text.slice(0, s).endsWith(rec.sep)) s -= rec.sep.length;
-  return { text: text.slice(0, s) + text.slice(e), status: 'removed' };
-}
-
 export function planCodexInstall(ctx, plan, { scope, root, profileId, render, prev, hookCommand, backupKey, now }) {
   const loc = codexLocations(ctx, scope, root);
   const eff = effectiveAgentsFile(loc.agentsDir);
-  const createdDirs = unionDirs(prev?.createdDirs, missingAncestors(loc.skill), missingAncestors(eff.file), missingAncestors(loc.hooks));
-  const files = { skill: planOwnedFile(plan, loc.skill, renderSkill(render), prev?.files?.skill, 'Codex management skill') };
+  const createdDirs = unionDirs(prev?.createdDirs, missingAncestors(eff.file), missingAncestors(loc.hooks));
+  const files = {};
   const notes = [];
 
   // AGENTS block. If the effective file changed since the last run (for example an override appeared), move the block.

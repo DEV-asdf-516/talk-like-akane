@@ -1,7 +1,7 @@
 // Platform-specific locations. Everything takes an explicit ctx so tests never touch the real home.
 import path from 'node:path';
 import os from 'node:os';
-import { TOOL, sha256 } from './util.mjs';
+import { TOOL, sha256, usageError } from './util.mjs';
 
 export function getEnv(ctx, name) {
   if (ctx.platform !== 'win32') return ctx.env[name];
@@ -24,6 +24,7 @@ export function makeContext(overrides = {}) {
     faultAfterOps: overrides.faultAfterOps,
     managedSettingsPaths: overrides.managedSettingsPaths,
     codexRequirementsPaths: overrides.codexRequirementsPaths,
+    geminiSystemPaths: overrides.geminiSystemPaths,
   };
 }
 
@@ -61,6 +62,51 @@ export function codexHome(ctx) {
 
 /** Codex user skills live under $HOME/.agents/skills regardless of CODEX_HOME (per Codex docs). */
 export const agentsSkillsHome = (ctx) => path.join(ctx.home, '.agents', 'skills');
+
+/**
+ * Gemini CLI treats GEMINI_CLI_HOME as a replacement for the home directory: its config lives in
+ * $GEMINI_CLI_HOME/.gemini and its user skill alias in $GEMINI_CLI_HOME/.agents/skills.
+ * Returns { base, fromEnv, error }. A relative value is unusable because Gemini resolves it against
+ * whatever directory it is started from.
+ */
+export function geminiCliHomeInfo(ctx) {
+  const v = getEnv(ctx, 'GEMINI_CLI_HOME');
+  if (!v) return { base: ctx.home, fromEnv: false, error: null };
+  if (!path.isAbsolute(v)) return { base: null, fromEnv: true, error: `GEMINI_CLI_HOME="${v}" is not an absolute path, so the Gemini CLI config location depends on where gemini is started` };
+  return { base: path.resolve(v), fromEnv: true, error: null };
+}
+
+export function geminiCliHome(ctx) {
+  const info = geminiCliHomeInfo(ctx);
+  if (!info.base) throw usageError(`${info.error}. Nothing was changed.`, 'Set GEMINI_CLI_HOME to an absolute path (or unset it), then run the command again.');
+  return info.base;
+}
+
+export const geminiHome = (ctx) => path.join(geminiCliHome(ctx), '.gemini');
+
+/** System-wide Gemini CLI settings (override everything) and system defaults (lowest precedence). */
+export function geminiSystemPaths(ctx) {
+  if (ctx.geminiSystemPaths) return ctx.geminiSystemPaths;
+  let dir;
+  if (ctx.platform === 'darwin') dir = '/Library/Application Support/GeminiCli';
+  else if (ctx.platform === 'win32') dir = 'C:\\ProgramData\\gemini-cli';
+  else dir = '/etc/gemini-cli';
+  return {
+    settings: getEnv(ctx, 'GEMINI_CLI_SYSTEM_SETTINGS_PATH') || path.join(dir, 'settings.json'),
+    defaults: getEnv(ctx, 'GEMINI_CLI_SYSTEM_DEFAULTS_PATH') || path.join(dir, 'system-defaults.json'),
+  };
+}
+
+/**
+ * Antigravity (the `agy` CLI and its sibling apps) keeps global customizations in ~/.gemini/config
+ * (plugins/, skills/, hooks.json, config.json). It is a separate product from Gemini CLI.
+ */
+export const antigravityConfigDir = (ctx) => path.join(ctx.home, '.gemini', 'config');
+export const antigravityBinary = (ctx) => path.join(ctx.home, '.gemini', 'bin', ctx.platform === 'win32' ? 'agy.exe' : 'agy');
+
+export function geminiTrustedFoldersPath(ctx) {
+  return getEnv(ctx, 'GEMINI_CLI_TRUSTED_FOLDERS_PATH') || path.join(geminiHome(ctx), 'trustedFolders.json');
+}
 
 export function claudeManagedSettingsPaths(ctx) {
   if (ctx.managedSettingsPaths) return ctx.managedSettingsPaths;
