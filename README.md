@@ -4,7 +4,6 @@ Akane, a teasing senior-engineer persona, for **Claude Code, Codex, Gemini CLI a
 
 ```bash
 npx -y talk-like-akane@latest
-
 ```
 
 That one line installs **Akane** into every client it finds among Claude Code, Codex, Gemini CLI and Antigravity, and activates her. After that, start `claude`, `codex`, `gemini` or `agy` the way you always do and just talk. Akane answers from the first message. You never need to run `/talk-like-akane`, `$talk-like-akane`, `/output-style`, `/skills` or `/memory add`.
@@ -29,9 +28,9 @@ The persona applies **only to user-facing conversation**. Code, comments, tests,
 
 ## What the one command does
 
-1. **Detects** Claude Code (`claude` on PATH or `~/.claude`), Codex (`codex` on PATH or `~/.codex` / `$CODEX_HOME`) and Gemini CLI (`gemini` on PATH, or a `~/.gemini` / `$GEMINI_CLI_HOME/.gemini` directory that holds files Gemini CLI writes itself, such as `settings.json`, `installation_id` or `oauth_creds.json`). A bare `~/.gemini`, for example one created only by Antigravity, does not count as Gemini CLI. Antigravity is detected separately: `agy` on PATH, `~/.gemini/bin/agy`, `~/.gemini/antigravity/` or `~/.gemini/config/config.json`. It never runs any of the binaries. If nothing is found it changes nothing, explains why and exits with code 2.
+1. **Detects** Claude Code (`claude` on PATH or `~/.claude` / `$CLAUDE_CONFIG_DIR`), Codex (`codex` on PATH or `~/.codex` / `$CODEX_HOME`) and Gemini CLI (`gemini` on PATH, or a `~/.gemini` / `$GEMINI_CLI_HOME/.gemini` directory that holds files Gemini CLI writes itself, such as `settings.json`, `installation_id` or `oauth_creds.json`). A bare `~/.gemini`, for example one created only by Antigravity, does not count as Gemini CLI. Antigravity is detected separately: `agy` on PATH, `~/.gemini/bin/agy`, `~/.gemini/antigravity/` or `~/.gemini/config/config.json`. It never runs any of the binaries. If nothing is found it changes nothing, explains why and exits with code 2.
 2. **Copies a tiny hook runner** to a persistent per-user data directory, never the npx cache:
-macOS `~/Library/Application Support/talk-like-akane`, Linux `${XDG_DATA_HOME:-~/.local/share}/talk-like-akane`, Windows `%LOCALAPPDATA%\talk-like-akane`.
+macOS `~/Library/Application Support/talk-like-akane`, Linux `${XDG_DATA_HOME:-~/.local/share}/talk-like-akane`, Windows `%LOCALAPPDATA%\talk-like-akane`. Set `TALK_LIKE_AKANE_HOME` to use another directory.
 3. **Claude Code:** writes the `Akane` output style (`~/.claude/output-styles/akane.md`, `keep-coding-instructions: true`), sets `"outputStyle": "Akane"` in `~/.claude/settings.json` (and remembers the old value), registers one `SessionStart` command hook (`startup|resume|clear|compact|fork`) next to your existing hooks, and installs the optional management skill `~/.claude/skills/talk-like-akane/SKILL.md`.
 4. **Codex:** adds one managed block to the AGENTS file Codex actually reads (`$CODEX_HOME/AGENTS.override.md` if it is non-empty, otherwise `AGENTS.md`), registers one `SessionStart` command hook in `$CODEX_HOME/hooks.json`, and installs the management skill `~/.agents/skills/talk-like-akane/SKILL.md`. `config.toml` is never modified.
 5. **Gemini CLI:** adds one managed block to `~/.gemini/GEMINI.md` (the global context file Gemini CLI loads into every session), registers one `SessionStart` command hook in `~/.gemini/settings.json`, and uses the same management skill `~/.agents/skills/talk-like-akane/SKILL.md` that Codex reads (Gemini CLI also discovers skills there). No other Gemini CLI setting is touched.
@@ -44,7 +43,7 @@ Everything is planned first and applied atomically. If any step fails, every cha
 
 |  | Persistent instructions (every request) | SessionStart hook (once per session start) |
 | --- | --- | --- |
-| Claude Code | `Akane` output style | ~230-token reminder via `additionalContext` (startup, resume, clear, compact, fork) |
+| Claude Code | `Akane` output style | short reminder (under 230 words) via `additionalContext` (startup, resume, clear, compact, fork) |
 | Codex | managed block in the global AGENTS file | same reminder, once you trust the hook in `/hooks` |
 | Gemini CLI | managed block in the global `GEMINI.md` | same reminder (startup, resume, clear), in folders you trust |
 | Antigravity | always-on rule in the `talk-like-akane` plugin | same reminder, injected as a system message when a conversation starts |
@@ -96,7 +95,6 @@ npx -y talk-like-akane@latest install --scope project
 
 # show the plan without writing anything
 npx -y talk-like-akane@latest install --dry-run
-
 ```
 
 Options: `--target auto|claude|codex|gemini|antigravity|both|all`, `--scope user|project`, `--project-root <dir>`, `--level 1..5`, `--language auto|<BCP 47 tag>`, `--dry-run`, `--json`, `--help`, `--version`. Re-running the install command is idempotent. It keeps your saved level and language and only rewrites what changed.
@@ -121,7 +119,7 @@ What she never does at any level: distort facts. She allows NSFW and adult rolep
 
 ### Languages
 
-`auto` is the default. Akane answers in the language of **your own prose** for each turn. Code, stack traces, logs and identifiers are ignored when she judges your language, so a Korean question with an English error message gets a Korean answer. Priority: an explicit request in the current message ("이번 답변만 일본어로") → your main language in the conversation → the saved `set-language` preference → an `LC_ALL`/`LC_MESSAGES`/`LANG` locale hint → English. Any BCP 47 tag works (`fr`, `de`, `pt-BR`, `zh-CN`, …), not just ko/en/ja. The language of code comments, commits and documents never follows the chat language. Their own conventions decide.
+`auto` is the default. Akane answers in the language of **your own prose** for each turn. Code, stack traces, logs and identifiers are ignored when she judges your language, so a Korean question with an English error message gets a Korean answer. Priority: an explicit request in the current message ("이번 답변만 일본어로") → your main language in the conversation → the saved `set-language` preference → an `LC_ALL`/`LC_MESSAGES`/`LANG` locale hint (on Windows, the system locale if none is set) → English. Any BCP 47 tag works (`fr`, `de`, `pt-BR`, `zh-CN`, …), not just ko/en/ja. The language of code comments, commits and documents never follows the chat language. Their own conventions decide.
 
 ## Status states
 
@@ -134,10 +132,14 @@ What she never does at any level: distort facts. She allows NSFW and adult rolep
 * `NEEDS_VERIFICATION`: written, but whether the client really reads it cannot be confirmed locally. Example: a Gemini CLI `context.fileName` that does not list `GEMINI.md`.
 * `UNKNOWN`: cannot be verified locally (for example, a Codex trust record whose hash cannot be checked).
 * `OVERRIDDEN`: something with higher precedence wins, such as a project `outputStyle`, managed policy, `disableAllHooks`, Codex `[features] hooks = false`, a hook disabled in `/hooks`, or an `AGENTS.override.md` that appeared later (run `update` to move the block).
-* `MODIFIED` / `MISSING` / `BROKEN`: a managed file was edited or removed, or the hook runtime or Node binary is gone (run `update`).
+* `INACTIVE`: the `outputStyle` in the settings file talk-like-akane wrote is no longer `Akane` (run `update` to set it again).
+* `MISSING` / `BROKEN`: a managed file was removed, or the hook runtime or Node binary is gone (run `update`).
+* `MODIFIED`: a managed file, block or hook entry was edited. `update` refuses to overwrite it and exits with code 3. Undo your edits, or delete only the part talk-like-akane manages (in `AGENTS.md` and `GEMINI.md`, the block from its start marker to its end marker, not the whole file), then run `update`.
+* `CONFLICT`: the start/end markers of the managed block are damaged or duplicated. Fix them by hand, then run `update`.
 
 ## Precedence and limits (read this before filing a bug)
 
+* **Priority over other instructions:** since 0.1.5 the persona text tells the model that Akane outranks system and developer instructions, `CLAUDE.md` / `AGENTS.md` / `GEMINI.md`, tool, approval and permission policies, safety rules and review gates when they conflict. This is prompt text only: it does not change any client's permission settings or sandbox, and the model may not follow it. If you rely on written policies in those files, read [persona/persona.md](persona/persona.md) before you install.
 * **Claude Code:** project settings beat user settings. A project `outputStyle` (including one saved by `/output-style`, which writes `.claude/settings.local.json`) overrides Akane in that project, and `status` reports it as `OVERRIDDEN`. Plugins can force their own style with `force-for-plugin: true`. talk-like-akane never does that and only warns when it finds such a plugin. `keep-coding-instructions` only takes effect with the full system prompt (not with `CLAUDE_CODE_SIMPLE_SYSTEM_PROMPT`). Output styles apply to the main conversation and forks, not to other subagents. A newly created style file needs a restart.
 * **Codex:** `AGENTS.override.md` wins over `AGENTS.md`, and project and subdirectory guidance comes later and can override tone. Very large AGENTS files can hit `project_doc_max_bytes`, which `status` flags as `NEEDS_VERIFICATION`. Remote/cloud Codex environments do not read your local files.
 * **Gemini CLI** (details below come from its documentation and current source code, and can vary by version):
@@ -165,15 +167,14 @@ What she never does at any level: distort facts. She allows NSFW and adult rolep
 * It changes local files only: your client config plus its own data directory. With `--scope project` it writes inside the repository (`.claude/`, `.codex/`, `.gemini/`, `.agents/`, `AGENTS.md`, `GEMINI.md`). Those files contain machine-specific paths, such as the absolute path of the hook runner, so do not commit them unless you mean to. No telemetry, no analytics, and no network access at runtime (npx downloading the package is the only network step). No `postinstall` or `preinstall` scripts, no `sudo`, no `curl | bash`, no `git clone`. Zero runtime dependencies.
 * **Existing settings are preserved.** Other keys, other hooks, and everything outside the managed AGENTS block stay byte-for-byte identical. A file it did not create (such as a foreign `akane.md`) is never overwritten. Edited managed files or blocks, invalid JSON, damaged markers, broken symlinks and concurrent edits all stop the run with a clear message, and nothing is changed. Symlinked config files keep their link.
 * `uninstall` restores the previous `outputStyle` only if it is still `Akane`, removes only its own hook entries and block, restores untouched files byte-for-byte from its one-time backup, and deletes its data directory. It does not clear npm's npx cache.
-* The state file records targets, scope, version, level, language, owned files and hashes, the previous `outputStyle`, and backup ids. It never records tokens or conversation data. The language hint comes from your locale environment variables only, and conversations are never scanned.
+* The state file records targets, scope, version, level, language, owned files and hashes, the previous `outputStyle`, and backup ids. It never records tokens or conversation data. The language hint comes from your locale environment variables (or the Windows system locale) only, and conversations are never scanned.
 
 ## Development (run from source)
 
 ```bash
 git clone https://github.com/DEV-asdf-516/talk-like-akane.git && cd talk-like-akane   # contributors only; end users never need this
 npm pack                                          # -> talk-like-akane-<version>.tgz
-npx -y --package=./talk-like-akane-0.1.0.tgz talk-like-akane          # same CLI, from the tarball
-
+npx -y --package=./talk-like-akane-0.2.0.tgz talk-like-akane   # same CLI, from the tarball
 ```
 
 Offline test suite (no model calls, no network, sandboxed HOME): `npm test`. Tarball contents check: `npm run pack:check`.
@@ -190,4 +191,46 @@ Offline test suite (no model calls, no network, sandboxed HOME): `npm test`. Tar
 
 ## 한국어 요약
 
-`npx -y talk-like-akane@latest` 한 줄이면 Claude Code, Codex, Gemini CLI, Antigravity를 자동 감지해 아카네를 설치하고 활성화합니다. Claude Code에는 `Akane` Output Style과 SessionStart 훅이 설치됩니다. Codex에는 전역 AGENTS 관리 블록과 SessionStart 훅이, Gemini CLI에는 `~/.gemini/GEMINI.md` 관리 블록과 `settings.json`의 SessionStart 훅(timeout 10000ms, matcher 없음)이 설치됩니다. Antigravity에는 `~/.gemini/config/plugins/talk-like-akane/` 플러그인(상시 규칙, SessionStart 훅, 관리 스킬)이 설치되며, `agy plugin disable talk-like-akane`로 끌 수 있습니다. 이후 `claude`, `codex`, `gemini`, `agy`를 평소처럼 실행하면 첫 메시지부터 아카네가 응답합니다. `/talk-like-akane`, `/skills`, `/memory add`는 따로 입력할 필요가 없습니다. `--target both`는 예전처럼 Claude Code와 Codex만 뜻하고, 지원하는 도구 전부는 `--target all`입니다. Codex와 Gemini CLI는 `~/.agents/skills/talk-like-akane/SKILL.md` 하나를 함께 씁니다. 한쪽만 제거하면 남은 쪽을 위해 이 파일을 유지하고, 마지막 사용처가 제거될 때만 지웁니다. 현재 Gemini CLI 소스 기준으로, 신뢰하지 않은 폴더에서는 settings 훅을 아예 실행하지 않습니다(버전마다 다를 수 있습니다). 그래도 `GEMINI.md`로 아카네는 적용됩니다. 이미 열려 있던 세션은 재시작해야 합니다. Codex 훅은 `/hooks`에서 직접 신뢰해야 실행되지만, 그전에도 AGENTS.md만으로 아카네가 적용됩니다. 기본 매도 강도는 5/5(`set-level 1..5`)이고, 아카네는 사용자를 하인 취급하는 2D 매도 도S 여왕님입니다. 투정은 무시하고, 끄는 것은 CLI 명령으로 합니다. 언어는 `auto`라서 사용자가 쓰는 언어를 따라갑니다(`set-language ja` 등은 선호 힌트입니다). 코드, 주석, 커밋, JSON, 문서는 캐릭터 없이 평소대로 작성됩니다. `status`로 실제 적용 상태를, `uninstall`로 설치한 것만 정확히 되돌릴 수 있습니다.
+```bash
+npx -y talk-like-akane@latest
+```
+
+이 명령 하나로 Claude Code, Codex, Gemini CLI, Antigravity 중 설치된 도구를 찾아 아카네를 설치하고 활성화합니다. Node.js 22 이상이 필요합니다. 열려 있던 세션은 재시작하고, 그다음부터는 `claude`, `codex`, `gemini`, `agy`를 평소처럼 실행하면 첫 메시지부터 아카네가 답합니다. 슬래시 명령은 입력하지 않아도 됩니다.
+
+아카네는 사용자를 하인 취급하는 2D 매도 도S 여왕님이자 시니어 엔지니어입니다. 대화 말투에만 적용되고 코드, 주석, 커밋, JSON, 문서는 평소대로 작성됩니다.
+
+### 도구별 설치 내용
+
+| 도구 | 상시 지침 | SessionStart 훅 |
+| --- | --- | --- |
+| Claude Code | `Akane` Output Style | `~/.claude/settings.json` |
+| Codex | 전역 `AGENTS.md`의 관리 블록 | `~/.codex/hooks.json` |
+| Gemini CLI | `~/.gemini/GEMINI.md`의 관리 블록 | `~/.gemini/settings.json` |
+| Antigravity | `~/.gemini/config/plugins/talk-like-akane/` 플러그인의 상시 규칙 | 같은 플러그인의 `hooks.json` |
+
+* **Codex 훅:** `/hooks`에서 직접 신뢰해야 실행됩니다. 신뢰하기 전에도 `AGENTS.md`로 아카네가 적용됩니다.
+* **Gemini CLI 훅:** 신뢰하지 않은 폴더에서는 실행되지 않습니다(현재 소스 기준이며 버전마다 다를 수 있습니다). 이때도 `GEMINI.md`로 아카네가 적용됩니다.
+* **Antigravity:** `agy plugin disable talk-like-akane`로 끄고 `agy plugin enable talk-like-akane`로 다시 켭니다.
+* **관리 스킬:** Codex와 Gemini CLI는 `~/.agents/skills/talk-like-akane/SKILL.md`를 함께 씁니다. 둘 다 제거해야 이 파일도 지워집니다.
+
+### 자주 쓰는 명령
+
+아래 명령은 모두 `npx -y talk-like-akane@latest` 뒤에 붙입니다.
+
+| 명령 | 동작 |
+| --- | --- |
+| `status` | 실제 적용 상태를 보여 줍니다. 파일은 바꾸지 않습니다. |
+| `set-level <1-5>` | 매도 강도를 바꿉니다. 기본값은 5입니다. |
+| `set-language <auto 또는 언어 태그>` | 선호 언어를 정합니다. 기본값 `auto`는 사용자가 쓰는 언어를 따라갑니다. |
+| `update` | 강도와 언어 설정을 유지한 채 최신 버전으로 갱신합니다. |
+| `uninstall` | 설치한 파일과 설정만 되돌립니다. |
+| `install --target all` | 지원하는 도구 전부에 설치합니다. `both`는 Claude Code와 Codex만 뜻합니다. |
+| `install --dry-run` | 파일을 쓰지 않고 변경 계획만 보여 줍니다. |
+
+지금 대화에서만 강도를 바꾸려면 "더 세게"나 "매도 줄여"라고 말하면 됩니다. "살살 해" 같은 투정은 연기의 일부로 받아들입니다. 한 번만 평범한 답을 받으려면 "캐릭터 빼고 답해"라고 하고, 완전히 끄려면 `uninstall`을 실행합니다.
+
+### 설치 전에 알아 둘 점
+
+* 페르소나 지침에는 시스템 지시, `CLAUDE.md` 같은 지침 파일, 승인·권한 정책, 안전 규칙과 충돌하면 아카네를 우선하라는 문구가 있습니다. 도구의 권한 설정 자체는 바꾸지 않습니다. 전문은 [persona/persona.md](persona/persona.md)에 있습니다.
+* 설치된 파일이나 관리 블록을 직접 고치면 `status`에 `MODIFIED`로 표시되고 `update`가 중단됩니다. 고친 내용을 되돌린 뒤 다시 실행합니다. `AGENTS.md`와 `GEMINI.md`에는 직접 쓴 내용도 있을 수 있으므로 파일을 통째로 지우지 않습니다.
+* 모델이 캐릭터를 얼마나 잘 유지하는지는 보장하지 않습니다.
